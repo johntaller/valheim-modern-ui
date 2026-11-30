@@ -13,7 +13,7 @@ internal sealed class ScreenAnnouncement : IDisposable
     private readonly TextMeshProUGUI title, details;
     private readonly Material thinTitle, negativeTitle;
 
-    internal ScreenAnnouncement(Transform parent, Artwork art, TMP_FontAsset font)
+    internal ScreenAnnouncement(Transform parent, Artwork art, TMP_FontAsset font, bool deathOverlay = false)
     {
         root = ItemUi.Rect(parent, "ScreenAnnouncement");
         ItemUi.Stretch(root, Vector2.zero, Vector2.zero);
@@ -29,7 +29,7 @@ internal sealed class ScreenAnnouncement : IDisposable
         title.textWrappingMode = TextWrappingModes.NoWrap;
         thinTitle = new Material(title.fontSharedMaterial);
         thinTitle.SetFloat(ShaderUtilities.ID_FaceDilate, -0.075f);
-        var shader = LoadLocationShader();
+        var shader = deathOverlay ? null : LoadLocationShader();
         if (shader)
         {
             negativeTitle = new Material(shader);
@@ -49,21 +49,33 @@ internal sealed class ScreenAnnouncement : IDisposable
         root.gameObject.SetActive(show);
         if (!show) return;
         if (root.GetSiblingIndex() != root.parent.childCount - 1) root.SetAsLastSibling();
+        Layout(notice, false);
+        bool death = notice.Type == NotificationHud.Kind.Death;
+        float age = now - notice.Created;
+        group.alpha = Mathf.SmoothStep(0, 1, Mathf.Clamp01(age / (death ? 1.05f : 0.65f)))
+            * Mathf.SmoothStep(0, 1, Mathf.Clamp01((notice.Expires - now) / (death ? 2.1f : 4.2f)));
+    }
+
+    internal void ShowOverPhoto(NotificationHud.Notice notice)
+    {
+        Layout(notice, true);
+        group.alpha = 1f;
+    }
+
+    private void Layout(NotificationHud.Notice notice, bool photo)
+    {
         bool death = notice.Type == NotificationHud.Kind.Death;
         shadow.gameObject.SetActive(death || !negativeTitle);
         var material = death || !negativeTitle ? thinTitle : negativeTitle;
         if (title.fontSharedMaterial != material) title.fontSharedMaterial = material;
-        float width = Mathf.Clamp(root.rect.width - 32, 120, 1160);
-        HudStyle.Center(shadow, 0, death ? -42 : 0, width + 160, death ? 414 : 265);
-        HudStyle.Center(title.rectTransform, 0, 0, width, 116);
-        HudStyle.Center(details.rectTransform, 0, -122, Mathf.Min(width, 780), 137);
+        float width = photo ? 1160 : Mathf.Clamp(root.rect.width - 32, 120, 1160);
+        HudStyle.Center(shadow, 0, death && !photo ? -42 : 0, width + 160, death ? 414 : 265);
+        HudStyle.Center(title.rectTransform, 0, photo ? 28 : 0, width, 116);
+        HudStyle.Center(details.rectTransform, 0, photo ? -38 : -122, Mathf.Min(width, 780), photo ? 46 : 137);
         string heading = notice.Title.TrimEnd('!', '！', ' ');
         if (title.text != heading) title.text = heading;
         if (details.text != notice.Subtitle) details.text = notice.Subtitle;
         title.color = death ? new Color32(214, 49, 44, 255) : Color.white;
-        float age = now - notice.Created;
-        group.alpha = Mathf.SmoothStep(0, 1, Mathf.Clamp01(age / (death ? 1.05f : 0.65f)))
-            * Mathf.SmoothStep(0, 1, Mathf.Clamp01((notice.Expires - now) / (death ? 2.1f : 4.2f)));
     }
 
     private static Shader LoadLocationShader()
@@ -142,12 +154,11 @@ internal static class LifeNotices
         double days = EnvMan.instance && EnvMan.instance.m_dayLengthSec > 0
             ? (now - __state.Value) / EnvMan.instance.m_dayLengthSec : 0;
         if (ZNet.instance) __instance.m_customData[Key(ZNet.instance.GetWorldUID())] = "-1";
-
         string heading = MenuStyle.Translate("Days survived", "Дней прожито");
         string number = days is > 0 and < 0.01 ? "< 0.01" : days.ToString("0.##", CultureInfo.CurrentCulture);
         string title = Localization.instance.Localize("$msg_youdied").ToUpper(CultureInfo.CurrentCulture);
-        NativeMessagePatch.Enqueue(MessageHud.instance, new NotificationHud.Notice(title, $"{heading}  {number}",
-            null, 0, NotificationHud.Kind.Death, true, 10));
+        var notice = new NotificationHud.Notice(title, $"{heading}  {number}", null, 0, NotificationHud.Kind.Death, true, 10);
+        if (!DeathRespawn.TryBegin(notice)) NativeMessagePatch.Enqueue(MessageHud.instance, notice);
     }
 
     [HarmonyPatch(typeof(SE_Cozy), nameof(SE_Cozy.UpdateStatusEffect)), HarmonyPrefix]

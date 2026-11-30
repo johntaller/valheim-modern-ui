@@ -15,6 +15,7 @@
   <ItemGroup>
     <Reference Include="$(CoreDir)/0Harmony.dll" Private="false" />
     <Reference Include="$(ManagedDir)/UnityEngine.UnityWebRequestModule.dll" Private="false" />
+    <Reference Include="$(ManagedDir)/UnityEngine.ScreenCaptureModule.dll" Private="false" />
     <Compile Include="src/*.cs" />
     <EmbeddedResource Include="theme.json" LogicalName="ValheimNewUI.theme.json" />
     <EmbeddedResource Include="shaders/*.bundle" LogicalName="ValheimNewUI.%(Filename)%(Extension)" />

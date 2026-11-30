@@ -43,6 +43,7 @@ public sealed class Plugin : BaseUnityPlugin
         }
         Logger.LogInfo($"HUD theme file: {themePath}");
         artwork = new Artwork(Path.Combine(Path.GetDirectoryName(themePath), "artwork"), Logger);
+        DeathRespawn.Configure(Config, artwork);
         harmony = new Harmony("local.valheimnewui.patches");
         try
         {
