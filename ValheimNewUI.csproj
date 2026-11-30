@@ -17,7 +17,6 @@
     <Reference Include="$(ManagedDir)/UnityEngine.UnityWebRequestModule.dll" Private="false" />
     <Reference Include="$(ManagedDir)/UnityEngine.ScreenCaptureModule.dll" Private="false" />
     <Compile Include="src/*.cs" />
-    <EmbeddedResource Include="theme.json" LogicalName="ValheimNewUI.theme.json" />
     <EmbeddedResource Include="shaders/*.bundle" LogicalName="ValheimNewUI.%(Filename)%(Extension)" />
     <EmbeddedResource Include="artwork/*.png" LogicalName="ValheimNewUI.artwork.%(Filename)%(Extension)" />
     <EmbeddedResource Include="sounds/*.wav" LogicalName="ValheimNewUI.sounds.%(Filename)%(Extension)" />

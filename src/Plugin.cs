@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using BepInEx;
+using BepInEx.Configuration;
 using HarmonyLib;
 using UnityEngine;
 
@@ -9,8 +10,11 @@ namespace ValheimNewUI;
 [BepInPlugin("local.valheimnewui.vitals", "Valheim New UI", "0.2.2")]
 public sealed class Plugin : BaseUnityPlugin
 {
-    private string themePath, lastContent, lastReadError;
+    private static Plugin instance;
+    private string lastContent, lastReadError;
+    private ThemeConfig themeConfig;
     private Theme theme;
+    private volatile bool themeChanged;
     private float nextRead;
     private Hud owner, failedHud;
     private Artwork artwork;
@@ -27,23 +31,10 @@ public sealed class Plugin : BaseUnityPlugin
 
     private void Awake()
     {
-        themePath = Path.Combine(Paths.ConfigPath, "ValheimNewUI", "theme.json");
-        using var stream = typeof(Plugin).Assembly.GetManifestResourceStream("ValheimNewUI.theme.json");
-        using var reader = new StreamReader(stream);
-        string defaults = reader.ReadToEnd();
-        theme = new Theme(defaults);
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(themePath));
-            if (!File.Exists(themePath)) File.WriteAllText(themePath, defaults);
-        }
-        catch (Exception ex)
-        {
-            Logger.LogWarning($"Could not create {themePath}: {ex.Message}");
-        }
-        Logger.LogInfo($"HUD theme file: {themePath}");
-        artwork = new Artwork(Path.Combine(Path.GetDirectoryName(themePath), "artwork"), Logger);
-        DeathRespawn.Configure(Config, artwork);
+        string dataPath = Path.Combine(Paths.ConfigPath, "ValheimNewUI");
+        artwork = new Artwork(Path.Combine(dataPath, "artwork"), Logger);
+        Configure(Path.Combine(dataPath, "theme.json"));
+        instance = this;
         harmony = new Harmony("local.valheimnewui.patches");
         try
         {
@@ -55,16 +46,42 @@ public sealed class Plugin : BaseUnityPlugin
             harmony = null;
             Logger.LogError($"Could not install UI hooks: {ex}");
         }
-        ReloadTheme();
+        ApplyTheme();
         playerCards = new PlayerCardSync(transform);
+    }
+
+    private void Configure(string legacyPath)
+    {
+        bool saveOnSet = Config.SaveOnConfigSet;
+        Config.SaveOnConfigSet = false;
         try
         {
-            updateNotice = new UpdateNotice(Config, artwork, Logger);
+            themeConfig = new ThemeConfig(Config, legacyPath, Logger);
+            DeathRespawn.Configure(Config, artwork);
+            try
+            {
+                updateNotice = new UpdateNotice(Config, artwork, Logger);
+            }
+            catch (Exception ex)
+            {
+                Logger.LogWarning($"Could not initialize update notices: {ex.Message}");
+            }
+        }
+        finally
+        {
+            Config.SaveOnConfigSet = saveOnSet;
+        }
+        try
+        {
+            Config.Save();
+            themeConfig.DeleteMigratedLegacy(legacyPath, Logger);
         }
         catch (Exception ex)
         {
-            Logger.LogWarning($"Could not initialize update notices: {ex.Message}");
+            Logger.LogWarning($"Cannot save configuration. {ex.Message}");
         }
+        Config.SettingChanged += OnSettingChanged;
+        Logger.LogInfo($"Mod settings file: {Config.ConfigFilePath}");
     }
 
     private void Start()
@@ -72,30 +89,69 @@ public sealed class Plugin : BaseUnityPlugin
         if (updateNotice != null) updateCheck = StartCoroutine(updateNotice.Check());
     }
 
-    private void ReloadTheme()
+    private bool ReloadConfig()
     {
-        string content;
+        bool saveOnSet = Config.SaveOnConfigSet;
         try
         {
-            content = File.ReadAllText(themePath);
+            string content = File.ReadAllText(Config.ConfigFilePath);
+            if (content != lastContent)
+            {
+                Config.SaveOnConfigSet = false;
+                Config.Reload();
+                lastContent = content;
+            }
             lastReadError = null;
         }
         catch (Exception ex)
         {
-            if (lastReadError != ex.Message) Logger.LogWarning($"Cannot read theme; keeping current settings. {ex.Message}");
+            if (lastReadError != ex.Message) Logger.LogWarning($"Cannot reload configuration. {ex.Message}");
             lastReadError = ex.Message;
-            return;
         }
-        if (content == lastContent) return;
-        lastContent = content;
+        finally
+        {
+            Config.SaveOnConfigSet = saveOnSet;
+        }
+        return lastReadError == null;
+    }
+
+    [HarmonyPatch]
+    private static class SettingsPatch
+    {
+        [HarmonyPatch(typeof(Settings), "SetAvailableTabs"), HarmonyPrefix]
+        private static void AddModernTab(Settings __instance)
+        {
+            var plugin = instance;
+            if (plugin)
+                ModernSettingsPage.AddTab(SettingsMenu.NativeTabs(__instance), plugin.Config, plugin.artwork,
+                    plugin.Logger, plugin.ReloadConfig);
+        }
+
+        [HarmonyPatch(typeof(Settings), nameof(Settings.OnOk)), HarmonyPrefix]
+        private static bool SaveModernTab(Settings __instance)
+        {
+            var modern = ModernSettingsPage.Find(SettingsMenu.NativeTabs(__instance));
+            return !modern || modern.TrySave();
+        }
+    }
+
+    private void OnSettingChanged(object sender, SettingChangedEventArgs args)
+    {
+        if (args.ChangedSetting.Definition.Section == ThemeConfig.Section) themeChanged = true;
+    }
+
+    private void ApplyTheme()
+    {
+        themeChanged = false;
         try
         {
-            theme = new Theme(content);
+            theme = themeConfig.Read();
         }
-        catch (Exception ex)
+        catch (FormatException ex)
         {
-            Logger.LogWarning($"Invalid theme; keeping current settings. {ex.Message}");
-            return;
+            Logger.LogWarning($"Invalid theme configuration. {ex.Message}");
+            if (theme != null) return;
+            theme = themeConfig.Read(defaults: true);
         }
         NativeMessagePatch.SetEnabled(theme.Enabled && harmony != null);
         if (theme.Enabled) skin?.Apply(theme);
@@ -116,8 +172,9 @@ public sealed class Plugin : BaseUnityPlugin
         if (Time.unscaledTime >= nextRead)
         {
             nextRead = Time.unscaledTime + 0.75f;
-            ReloadTheme();
+            ReloadConfig();
         }
+        if (themeChanged) ApplyTheme();
         playerCards?.Refresh(theme.Enabled && harmony != null);
         if (harmony != null) EquipmentInventory.Refresh(theme.Enabled && !failedHud);
         if (harmony != null) QuickSlotKeys.EnsureDefaults();
@@ -223,6 +280,8 @@ public sealed class Plugin : BaseUnityPlugin
 
     private void OnDestroy()
     {
+        if (instance == this) instance = null;
+        Config.SettingChanged -= OnSettingChanged;
         NativeMessagePatch.SetEnabled(false);
         harmony?.UnpatchSelf();
         playerCards?.Dispose();

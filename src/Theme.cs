@@ -1,5 +1,9 @@
 using System;
 using System.Globalization;
+using System.IO;
+using System.Linq;
+using BepInEx.Configuration;
+using BepInEx.Logging;
 using Newtonsoft.Json.Linq;
 using UnityEngine;
 
@@ -12,53 +16,154 @@ internal sealed class Theme
     internal readonly float LowHealthAlarm, LowHealthVolume;
     internal readonly Color Frame, Background, Health, Stamina, Text;
 
-    internal Theme(string json)
+    internal Theme(bool enabled, float padding, float compassHighlightDistance, float compassMarkerDistance,
+        float playerDetectionDistance, float lowHealthAlarm, float lowHealthVolume,
+        Color frame, Color background, Color health, Color stamina, Color text)
     {
-        var data = JObject.Parse(json, new JsonLoadSettings { DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error });
-        JToken Field(string key) => data[key] ?? throw new FormatException($"Missing '{key}'.");
+        Enabled = enabled;
+        Padding = padding;
+        CompassHighlightDistance = compassHighlightDistance;
+        CompassMarkerDistance = compassMarkerDistance;
+        PlayerDetectionDistance = playerDetectionDistance;
+        LowHealthAlarm = lowHealthAlarm;
+        LowHealthVolume = lowHealthVolume;
+        Frame = frame;
+        Background = background;
+        Health = health;
+        Stamina = stamina;
+        Text = text;
+    }
+}
 
-        float Number(string key, float min, float max)
+internal sealed class ThemeConfig
+{
+    internal const string Section = "Theme";
+    private readonly ConfigEntry<bool> enabled;
+    private readonly ConfigEntry<float> padding, compassHighlightDistance, compassMarkerDistance, playerDetectionDistance;
+    private readonly ConfigEntry<float> lowHealthAlarm, lowHealthVolume;
+    private readonly ConfigEntry<string> frame, background, health, stamina, text;
+    private readonly string migratedLegacyContent;
+
+    internal ThemeConfig(ConfigFile config, string legacyPath, ManualLogSource log)
+    {
+        var legacy = ReadLegacy(config.ConfigFilePath, legacyPath, log, out string legacyContent, out bool hasThemeSection);
+
+        ConfigEntry<T> Bind<T>(string key, T defaultValue, string description, AcceptableValueBase range = null)
         {
-            var token = Field(key);
-            if (token.Type == JTokenType.Integer || token.Type == JTokenType.Float)
+            var entry = config.Bind(Section, key, defaultValue, new ConfigDescription(description, range));
+            string legacyKey = char.ToLowerInvariant(key[0]) + key.Substring(1);
+            var oldValue = legacy?[legacyKey];
+            object importedValue = null;
+            switch (oldValue?.Type)
             {
-                float value = token.Value<float>();
-                if (value >= min && value <= max) return value;
+                case JTokenType.Boolean when defaultValue is bool:
+                    importedValue = oldValue.Value<bool>();
+                    break;
+                case JTokenType.Integer or JTokenType.Float when range is AcceptableValueRange<float> limits:
+                    if (float.TryParse(oldValue.ToString(Newtonsoft.Json.Formatting.None), NumberStyles.Float,
+                        CultureInfo.InvariantCulture, out float number) && number >= limits.MinValue && number <= limits.MaxValue)
+                        importedValue = number;
+                    break;
+                case JTokenType.String when defaultValue is string:
+                    string hex = oldValue.Value<string>();
+                    if (TryParseTint(hex, out _)) importedValue = hex;
+                    break;
             }
-            throw new FormatException($"'{key}' must be a number between {min} and {max}.");
-        }
-        string String(string key)
-        {
-            var token = Field(key);
-            if (token.Type == JTokenType.String && !string.IsNullOrWhiteSpace((string)token))
-                return (string)token;
-            throw new FormatException($"'{key}' must be a nonempty string.");
-        }
-        Color Tint(string key)
-        {
-            string hex = String(key);
-            if ((hex.Length != 7 && hex.Length != 9) || hex[0] != '#' ||
-                !uint.TryParse(hex.Substring(1), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out uint rgba))
-                throw new FormatException($"'{key}' must be #RRGGBB or #RRGGBBAA.");
-            if (hex.Length == 7) rgba = (rgba << 8) | 255;
-            return new Color32((byte)(rgba >> 24), (byte)(rgba >> 16), (byte)(rgba >> 8), (byte)rgba);
+            if (importedValue != null)
+            {
+                if (!hasThemeSection) entry.BoxedValue = importedValue;
+                if (Equals(entry.BoxedValue, importedValue)) legacy.Remove(legacyKey);
+            }
+            return entry;
         }
 
-        if (Field("enabled").Type != JTokenType.Boolean) throw new FormatException("'enabled' must be true or false.");
-        Enabled = (bool)data["enabled"];
-        Padding = Number("padding", 0, 57);
-        CompassHighlightDistance = data["compassHighlightDistance"] == null
-            ? 500 : Number("compassHighlightDistance", 0, float.MaxValue);
-        CompassMarkerDistance = data["compassMarkerDistance"] == null
-            ? 500 : Number("compassMarkerDistance", 0, float.MaxValue);
-        PlayerDetectionDistance = data["playerDetectionDistance"] == null
-            ? 500 : Number("playerDetectionDistance", 0, float.MaxValue);
-        LowHealthAlarm = data["lowHealthAlarm"] == null ? 0.25f : Number("lowHealthAlarm", 0, 1);
-        LowHealthVolume = data["lowHealthVolume"] == null ? 1f : Number("lowHealthVolume", 0, 1);
-        Frame = Tint("frame");
-        Background = Tint("background");
-        Health = Tint("health");
-        Stamina = Tint("stamina");
-        Text = Tint("text");
+        ConfigEntry<float> BindNumber(string key, float defaultValue, float max, string description) =>
+            Bind(key, defaultValue, description, new AcceptableValueRange<float>(0, max));
+        ConfigEntry<string> BindTint(string key, string defaultValue, string description) =>
+            Bind(key, defaultValue, description + " Use #RRGGBB or #RRGGBBAA.");
+
+        enabled = Bind("Enabled", true, "Enable the Valheim New UI theme.");
+        padding = BindNumber("Padding", 2f, 57f, "HUD padding.");
+        compassHighlightDistance = BindNumber("CompassHighlightDistance", 500f, float.MaxValue,
+            "Maximum distance for highlighting compass markers.");
+        compassMarkerDistance = BindNumber("CompassMarkerDistance", 500f, float.MaxValue,
+            "Maximum distance for showing compass markers.");
+        playerDetectionDistance = BindNumber("PlayerDetectionDistance", 500f, float.MaxValue,
+            "Maximum distance for detecting nearby players.");
+        lowHealthAlarm = BindNumber("LowHealthAlarm", 0.25f, 1f, "Health fraction below which the alarm plays.");
+        lowHealthVolume = BindNumber("LowHealthVolume", 1f, 1f, "Low-health alarm volume.");
+        frame = BindTint("Frame", "#99856D", "Frame color.");
+        background = BindTint("Background", "#211F20F0", "Background color.");
+        health = BindTint("Health", "#943C40", "Health color.");
+        stamina = BindTint("Stamina", "#836227", "Stamina color.");
+        text = BindTint("Text", "#FFF5E0", "Text color.");
+
+        // Keep any legacy file with settings that could not be carried over.
+        if (legacy?.Count == 0) migratedLegacyContent = legacyContent;
+    }
+
+    internal void DeleteMigratedLegacy(string legacyPath, ManualLogSource log)
+    {
+        if (migratedLegacyContent == null) return;
+        try
+        {
+            if (File.Exists(legacyPath) && File.ReadAllText(legacyPath) == migratedLegacyContent)
+                File.Delete(legacyPath);
+        }
+        catch (Exception ex)
+        {
+            log.LogWarning($"Could not remove migrated theme {legacyPath}: {ex.Message}");
+        }
+    }
+
+    internal Theme Read(bool defaults = false)
+    {
+        T Value<T>(ConfigEntry<T> entry) => defaults ? (T)entry.DefaultValue : entry.Value;
+        float Number(ConfigEntry<float> entry)
+        {
+            float value = Value(entry);
+            if (!float.IsNaN(value)) return value;
+            throw new FormatException($"'{entry.Definition.Key}' must be a number.");
+        }
+        Color Tint(ConfigEntry<string> entry)
+        {
+            if (TryParseTint(Value(entry), out var color)) return color;
+            throw new FormatException($"'{entry.Definition.Key}' must be #RRGGBB or #RRGGBBAA.");
+        }
+
+        return new Theme(Value(enabled), Number(padding), Number(compassHighlightDistance), Number(compassMarkerDistance),
+            Number(playerDetectionDistance), Number(lowHealthAlarm), Number(lowHealthVolume),
+            Tint(frame), Tint(background), Tint(health), Tint(stamina), Tint(text));
+    }
+
+    private static JObject ReadLegacy(string configPath, string legacyPath, ManualLogSource log,
+        out string content, out bool hasThemeSection)
+    {
+        content = null;
+        hasThemeSection = false;
+        if (!File.Exists(legacyPath)) return null;
+        try
+        {
+            hasThemeSection = File.Exists(configPath) && File.ReadLines(configPath).Any(line => line.Trim() == $"[{Section}]");
+            content = File.ReadAllText(legacyPath);
+            return JObject.Parse(content,
+                new JsonLoadSettings { DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error });
+        }
+        catch (Exception ex)
+        {
+            log.LogWarning($"Could not import {legacyPath}: {ex.Message}");
+            return null;
+        }
+    }
+
+    internal static bool TryParseTint(string hex, out Color color)
+    {
+        color = default;
+        if (hex == null || (hex.Length != 7 && hex.Length != 9) || hex[0] != '#' ||
+            !uint.TryParse(hex.Substring(1), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out uint rgba))
+            return false;
+        if (hex.Length == 7) rgba = (rgba << 8) | 255;
+        color = new Color32((byte)(rgba >> 24), (byte)(rgba >> 16), (byte)(rgba >> 8), (byte)rgba);
+        return true;
     }
 }
