@@ -14,7 +14,8 @@ internal sealed class StatusEffectHud : IDisposable
 {
     private const float Block = 130;
     // Play: a plate with the icon and its timer below.
-    private const float Plate = 28, CellStep = 38, RowStep = 44, TimerHeight = 13;
+    private const float Plate = 28, TimerHeight = 13;
+    internal const float CellStep = 38, RowStep = 44;
     private const int PerRow = 6, Rows = 3;
     // Inventory: lines with names, top to bottom, then the next column.
     private const float LineHeight = 26, LineWidth = 196, ColumnGap = 12;
@@ -128,7 +129,7 @@ internal sealed class StatusEffectHud : IDisposable
         return indexA.CompareTo(indexB);
     }
 
-    private static bool IsHarmful(StatusEffect effect)
+    internal static bool IsHarmful(StatusEffect effect)
     {
         int hash = effect.NameHash();
         return effect.m_flashIcon || hash == SEMan.s_statusEffectWet || hash == SEMan.s_statusEffectCold
@@ -141,7 +142,10 @@ internal sealed class StatusEffectHud : IDisposable
 
     // Running out: the last fifth of its time, at least five and at most thirty seconds.
     private static bool Expiring(StatusEffect effect) =>
-        effect.m_ttl > 0 && effect.GetRemaningTime() <= Mathf.Clamp(effect.m_ttl * 0.2f, 5, 30);
+        IsExpiring(effect.GetRemaningTime(), effect.m_ttl);
+
+    internal static bool IsExpiring(float left, float duration) =>
+        left >= 0 && duration > 0 && left <= Mathf.Clamp(duration * 0.2f, 5, 30);
 
     public void Dispose()
     {
@@ -149,7 +153,7 @@ internal sealed class StatusEffectHud : IDisposable
         ItemUi.Destroy(root);
     }
 
-    private sealed class Entry
+    internal sealed class Entry
     {
         private readonly RectTransform rect;
         internal RectTransform Rect => rect;
@@ -193,16 +197,33 @@ internal sealed class StatusEffectHud : IDisposable
         internal void Cell(StatusEffect effect, bool harmful, float x, float y, float now)
         {
             Common(effect, harmful, now, out bool expiring, out float share);
-            ItemUi.TopLeft(rect, x, y, Plate, Plate + TimerHeight);
-            back.enabled = false;
+            LayoutCell(x, y, share);
+            Ink(harmful, expiring, now);
+        }
+
+        internal void Cell(Sprite sprite, string time, bool harmful, bool expiring, float share, float x, float y,
+            float now, float sideWidth)
+        {
+            if (!rect.gameObject.activeSelf) rect.gameObject.SetActive(true);
+            Appearance(sprite, time, harmful, share);
+            LayoutCell(x, y, share, sideWidth);
+            Ink(harmful, expiring, now);
+        }
+
+        private void LayoutCell(float x, float y, float share, float sideWidth = 0)
+        {
+            bool side = sideWidth > 0;
+            ItemUi.TopLeft(rect, x, y, side ? sideWidth : Plate, side ? Plate : Plate + TimerHeight);
+            back.enabled = side;
+            if (side) ItemUi.Stretch(back.rectTransform, Vector2.zero, Vector2.zero);
             ItemUi.TopLeft(plate.rectTransform, 0, 0, Plate, Plate);
             ItemUi.TopLeft(track.rectTransform, 4, Plate - 4, Plate - 8, 2);
             track.enabled = fill.enabled = share >= 0;
             title.enabled = false;
-            timer.alignment = TextAlignmentOptions.Top;
-            timer.fontSize = 12;
-            ItemUi.TopLeft(timer.rectTransform, -6, Plate + 1, Plate + 12, TimerHeight);
-            Ink(harmful, expiring, now);
+            timer.alignment = side ? TextAlignmentOptions.Center : TextAlignmentOptions.Top;
+            timer.fontSize = side ? 14 : 12;
+            if (side) ItemUi.TopLeft(timer.rectTransform, Plate, 0, sideWidth - Plate, Plate);
+            else ItemUi.TopLeft(timer.rectTransform, -6, Plate + 1, Plate + 12, TimerHeight);
         }
 
         // Inventory: a line with the plate, the name, the timer and a thin bar of time left.
@@ -233,13 +254,17 @@ internal sealed class StatusEffectHud : IDisposable
                 previous = effect;
                 title.text = Localization.instance.Localize(effect.m_name);
             }
-            if (icon.sprite != effect.m_icon) icon.sprite = effect.m_icon;
-            icon.enabled = icon.sprite;
-            string time = effect.GetIconText() ?? "";
-            if (timer.text != time) timer.text = time;
-            timer.enabled = time.Length > 0;
             expiring = Expiring(effect);
             share = effect.m_ttl > 0 ? Mathf.Clamp01(effect.GetRemaningTime() / effect.m_ttl) : -1;
+            Appearance(effect.m_icon, effect.GetIconText() ?? "", harmful, share);
+        }
+
+        private void Appearance(Sprite sprite, string time, bool harmful, float share)
+        {
+            if (icon.sprite != sprite) icon.sprite = sprite;
+            icon.enabled = icon.sprite;
+            if (timer.text != time) timer.text = time;
+            timer.enabled = time.Length > 0;
             fill.fillAmount = Mathf.Max(0, share);
             plate.color = harmful ? HarmfulPlate : Color.white;
         }

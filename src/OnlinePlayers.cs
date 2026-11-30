@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using HarmonyLib;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -108,11 +109,12 @@ internal sealed class OnlinePlayers : IDisposable
         PlayerCardSync.ReadSkills(player, out var bestSkill, out float bestLevel, out int total);
         PlayerCardSync.ReadEffects(player, selfEffects);
         player.GetGuardianPowerHUD(out var power, out float cooldown);
-        Self = new Peer("self", player.GetPlayerName(), null, player.GetCurrentBiome(), cards.LocalPortrait,
+        Self = new Peer(player.GetZDOID(), "self", player.GetPlayerName(), null, player.GetCurrentBiome(), cards.LocalPortrait,
             bestSkill, bestLevel, total, player.GetBodyArmor(), player.GetHealth(), player.GetMaxHealth(), player.IsDead(),
+            new Vector2(player.GetStamina(), player.GetMaxStamina()), new Vector2(player.GetEitr(), player.GetMaxEitr()),
             new List<PlayerCardSync.Effect>(selfEffects),
-            power ? new PlayerCardSync.Effect(power.NameHash(), power.m_icon, power.m_name, cooldown) : null,
-            false, false, true);
+            power ? new PlayerCardSync.Effect(power, cooldown) : null,
+            false, false, true, true);
         if (!net || !scene) return;
         var localId = player.GetZDOID();
         foreach (var info in net.GetPlayerList())
@@ -131,9 +133,10 @@ internal sealed class OnlinePlayers : IDisposable
             // Terrain far away is not loaded, so the biome of a distant player comes from their own client.
             var biome = remote ? Heightmap.FindBiome(remote.transform.position) : Heightmap.Biome.None;
             if (biome == Heightmap.Biome.None && info.m_publicPosition) biome = card.Biome;
-            peers.Add(new Peer(key, info.m_name, distance, biome, card.Portrait, card.Skill, card.Level, card.TotalLevel,
-                card.Armor, card.Health, card.MaxHealth, card.Dead, card.Effects, card.Power,
-                pinned.Contains(key), distance.HasValue && distance.Value <= range, false));
+            peers.Add(new Peer(info.m_characterID, key, info.m_name, distance, biome, card.Portrait, card.Skill, card.Level, card.TotalLevel,
+                card.Armor, card.Health, card.MaxHealth, card.Dead,
+                new Vector2(card.Stamina, card.MaxStamina), new Vector2(card.Eitr, card.MaxEitr), card.Effects, card.Power,
+                pinned.Contains(key), distance.HasValue && distance.Value <= range, false, info.m_publicPosition));
         }
         peers.Sort((left, right) =>
         {
@@ -163,6 +166,7 @@ internal sealed class OnlinePlayers : IDisposable
 
     internal sealed class Peer
     {
+        internal readonly ZDOID Character;
         internal readonly string Key, Name;
         internal readonly Texture2D Portrait;
         internal readonly Skills.SkillType Skill;
@@ -170,14 +174,17 @@ internal sealed class OnlinePlayers : IDisposable
         internal readonly Heightmap.Biome? Biome;
         internal readonly float Health, MaxHealth, Armor, SkillLevel;
         internal readonly int TotalLevel;
-        internal readonly bool Dead, Pinned, InRange, IsSelf;
+        internal readonly bool Dead, Pinned, InRange, IsSelf, PublicPosition;
+        internal readonly Vector2 Stamina, Eitr;
         internal readonly IReadOnlyList<PlayerCardSync.Effect> Effects;
         internal readonly PlayerCardSync.Effect Power;
 
-        internal Peer(string key, string name, float? distance, Heightmap.Biome? biome, Texture2D portrait,
+        internal Peer(ZDOID character, string key, string name, float? distance, Heightmap.Biome? biome, Texture2D portrait,
             Skills.SkillType skill, float skillLevel, int totalLevel, float armor, float health, float maxHealth, bool dead,
-            IReadOnlyList<PlayerCardSync.Effect> effects, PlayerCardSync.Effect power, bool pinned, bool inRange, bool self)
+            Vector2 stamina, Vector2 eitr, IReadOnlyList<PlayerCardSync.Effect> effects, PlayerCardSync.Effect power,
+            bool pinned, bool inRange, bool self, bool publicPosition)
         {
+            Character = character;
             Key = key;
             Name = name;
             Portrait = portrait;
@@ -190,11 +197,14 @@ internal sealed class OnlinePlayers : IDisposable
             Health = health;
             MaxHealth = maxHealth;
             Dead = dead;
+            Stamina = stamina;
+            Eitr = eitr;
             Effects = effects;
             Power = power;
             Pinned = pinned;
             InRange = inRange;
             IsSelf = self;
+            PublicPosition = publicPosition;
         }
 
         internal float HealthFraction => !Dead && MaxHealth > 0 ? Mathf.Clamp01(Health / MaxHealth) : 0;
@@ -420,6 +430,8 @@ internal sealed class PortraitCamera : MonoBehaviour
     private const float FaceRise = 0.09f;
     private static readonly Vector3 Studio = new(0, 6000, 0);
     private static readonly Color32 Backdrop = new(18, 23, 27, 255);
+    private static readonly AccessTools.FieldRef<VisEquipment, GameObject> BeardInstance =
+        AccessTools.FieldRefAccess<VisEquipment, GameObject>("m_beardItemInstance");
     private readonly List<Mesh> bakedMeshes = new();
     private Camera camera;
     private Light lightSource;
@@ -461,9 +473,11 @@ internal sealed class PortraitCamera : MonoBehaviour
             // The eye point follows the camera rig and often sits above the head; the head bone does not.
             var head = FindHead(visual);
             Vector3 eye = head ? head.position + Vector3.up * FaceRise : player.GetEyePoint() - Vector3.up * 0.1f;
+            var equipment = player.GetVisEquipment();
+            var beard = equipment ? BeardInstance(equipment) : null;
             foreach (var renderer in visual.GetComponentsInChildren<Renderer>())
                 if (renderer.enabled)
-                    CopyMesh(renderer, eye, subject.transform);
+                    CopyMesh(renderer, eye, subject.transform, beard && renderer.transform.IsChildOf(beard.transform));
             if (subject.transform.childCount == 0) return null;
 
             Vector3 forward = visual.transform.forward;
@@ -530,35 +544,76 @@ internal sealed class PortraitCamera : MonoBehaviour
         return current;
     }
 
-    private void CopyMesh(Renderer source, Vector3 eye, Transform parent)
+    private void CopyMesh(Renderer source, Vector3 eye, Transform parent, bool isBeard)
+    {
+        Renderer copy = isBeard && source is SkinnedMeshRenderer skinned && skinned.sharedMesh && skinned.rootBone
+            ? CopySkin(skinned, eye, parent)
+            : CopyStaticMesh(source, eye, parent, isBeard);
+        if (!copy) return;
+
+        copy.sharedMaterials = source.sharedMaterials;
+        copy.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        copy.receiveShadows = false;
+        var properties = new MaterialPropertyBlock();
+        source.GetPropertyBlock(properties);
+        if (!properties.isEmpty) copy.SetPropertyBlock(properties);
+    }
+
+    // Retain Unity's live skinning for rigged beards. Baking can lose them even with valid bounds.
+    private static SkinnedMeshRenderer CopySkin(SkinnedMeshRenderer source, Vector3 eye, Transform parent)
+    {
+        var part = CopyTransform(source.transform, eye, parent);
+        var renderer = part.gameObject.AddComponent<SkinnedMeshRenderer>();
+        renderer.sharedMesh = source.sharedMesh;
+        renderer.quality = source.quality;
+        var bones = source.bones;
+        int rootIndex = Array.IndexOf(bones, source.rootBone);
+        for (int i = 0; i < bones.Length; i++)
+            if (bones[i])
+                bones[i] = CopyTransform(bones[i], eye, parent);
+        renderer.bones = bones;
+        if (rootIndex >= 0) renderer.rootBone = bones[rootIndex];
+        renderer.updateWhenOffscreen = true;
+        for (int i = 0; i < renderer.sharedMesh.blendShapeCount; i++)
+            renderer.SetBlendShapeWeight(i, source.GetBlendShapeWeight(i));
+        return renderer;
+    }
+
+    private MeshRenderer CopyStaticMesh(Renderer source, Vector3 eye, Transform parent, bool isBeard)
     {
         Mesh mesh;
         Vector3 scale = source.transform.lossyScale;
         if (source is SkinnedMeshRenderer skinned)
         {
-            if (!skinned.sharedMesh) return;
-            mesh = new Mesh();
-            // The baked mesh is already posed at world size; the renderer's own scale would enlarge it again.
-            skinned.BakeMesh(mesh);
-            bakedMeshes.Add(mesh);
-            scale = Vector3.one;
+            mesh = skinned.sharedMesh;
+            if (!mesh) return null;
+            var baked = new Mesh();
+            bakedMeshes.Add(baked);
+            skinned.BakeMesh(baked);
+            // Some beard meshes bake to a point. Their original mesh follows the head attachment.
+            if (!isBeard || (baked.vertexCount > 0 && baked.bounds.size.sqrMagnitude > 0))
+            {
+                mesh = baked;
+                scale = Vector3.one;
+            }
         }
         else if (source is MeshRenderer && source.TryGetComponent<MeshFilter>(out var filter))
             mesh = filter.sharedMesh;
-        else return;
-        if (!mesh) return;
+        else return null;
+        if (!mesh) return null;
 
-        var part = new GameObject(source.name) { layer = StudioLayer };
-        part.transform.SetParent(parent);
-        part.transform.SetPositionAndRotation(Studio + source.transform.position - eye, source.transform.rotation);
-        part.transform.localScale = scale;
-        part.AddComponent<MeshFilter>().sharedMesh = mesh;
-        var renderer = part.AddComponent<MeshRenderer>();
-        renderer.sharedMaterials = source.sharedMaterials;
-        renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-        renderer.receiveShadows = false;
-        var properties = new MaterialPropertyBlock();
-        source.GetPropertyBlock(properties);
-        if (!properties.isEmpty) renderer.SetPropertyBlock(properties);
+        var part = CopyTransform(source.transform, eye, parent);
+        part.localScale = scale;
+        part.gameObject.AddComponent<MeshFilter>().sharedMesh = mesh;
+        return part.gameObject.AddComponent<MeshRenderer>();
+    }
+
+    private static Transform CopyTransform(Transform source, Vector3 eye, Transform parent)
+    {
+        var part = new GameObject(source.name) { layer = StudioLayer }.transform;
+        part.SetPositionAndRotation(Studio + source.position - eye, source.rotation);
+        part.localScale = source.lossyScale;
+        part.SetParent(parent, true);
+        return part;
     }
 }

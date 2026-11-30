@@ -15,7 +15,7 @@ internal sealed class ItemTooltip
     private static readonly FieldInfo CurrentField = typeof(UITooltip).GetField("m_current", PrivateStatic);
     private static readonly FieldInfo PopupField = typeof(UITooltip).GetField("m_tooltip", PrivateStatic);
 
-    private readonly Canvas canvas;
+    private Canvas canvas;
     private readonly RectTransform card;
     private readonly Image surface, header, icon, rule, banner, bannerEdge, footerRule;
     private readonly TextMeshProUGUI title, quality, details, warning, footer, stack, weight;
@@ -153,6 +153,13 @@ internal sealed class ItemTooltip
     }
 
     internal void Clear() => Hide();
+
+    internal void UseCanvas(Canvas target)
+    {
+        if (!card || !target || canvas == target) return;
+        canvas = target;
+        card.SetParent(canvas.transform, false);
+    }
 
     private void Show(ItemDrop.ItemData item, Sprite sprite, string topic, string text, string pickupHint, Vector2 screen,
         float offset = -1)

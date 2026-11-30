@@ -12,6 +12,41 @@ internal sealed class MapHud : IDisposable
     private static readonly System.Reflection.FieldInfo Pins = AccessTools.Field(typeof(Minimap), "m_pins");
     private static readonly System.Reflection.FieldInfo VisibleTypes = AccessTools.Field(typeof(Minimap), "m_visibleIconTypes");
     private static readonly System.Reflection.FieldInfo SharedFade = AccessTools.Field(typeof(Minimap), "m_sharedMapDataFade");
+    private static readonly AccessTools.FieldRef<Minimap, Vector3> MapOffset =
+        AccessTools.FieldRefAccess<Minimap, Vector3>("m_mapOffset");
+    private static readonly AccessTools.FieldRef<Minimap, Vector3> MoveInertia =
+        AccessTools.FieldRefAccess<Minimap, Vector3>("m_moveInertia");
+    private static readonly Action<Minimap, Vector3> CenterMap =
+        AccessTools.MethodDelegate<Action<Minimap, Vector3>>(AccessTools.Method(typeof(Minimap), "CenterMap"));
+
+    internal static bool CanOpen => Minimap.instance && Player.m_localPlayer && !Game.m_noMap;
+
+    internal static void OpenAtPlayer(OnlinePlayers.Peer peer)
+    {
+        if (peer == null || !CanOpen || !ZNet.instance) return;
+        var local = Player.m_localPlayer.transform.position;
+        if (peer.IsSelf) Open(local);
+        else
+        {
+            // Use the current public position from the same list as the native map markers.
+            foreach (var info in ZNet.instance.GetPlayerList())
+            {
+                if (info.m_characterID != peer.Character || !info.m_publicPosition) continue;
+                Open(info.m_position);
+                break;
+            }
+        }
+
+        void Open(Vector3 target)
+        {
+            InventoryGui.instance.Hide();
+            var map = Minimap.instance;
+            map.SetMapMode(Minimap.MapMode.Large);
+            MoveInertia(map) = Vector3.zero;
+            MapOffset(map) = target - local;
+            CenterMap(map, target);
+        }
+    }
 
     private readonly RectTransform root, area, pinRoot, mapRoot, caption;
     // The ring artwork, in its source pixels: the inner circle frames the map and the small

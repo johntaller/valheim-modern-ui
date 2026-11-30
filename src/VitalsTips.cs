@@ -32,7 +32,13 @@ internal sealed class VitalsTips
         return !ZInput.IsExclusiveGamepadActive();
     }
 
-    internal void Clear() => card.Clear();
+    internal void UseCanvas(Canvas target = null) => card.UseCanvas(target ? target : canvas);
+
+    internal void Clear()
+    {
+        card.Clear();
+        UseCanvas();
+    }
 
     // Health: how much it recovers on each tick of the food and when the next one comes.
     internal void Health(Player player, Vector2 screen)
@@ -114,22 +120,31 @@ internal sealed class VitalsTips
                 "Победите Отрёкшегося и положите его трофей на камень в начальной области, чтобы взять его силу."), "", screen);
             return;
         }
+        Power(power, cooldown, true, screen);
+    }
+
+    internal void Power(StatusEffect power, float cooldown, bool showShortcut, Vector2 screen)
+    {
         text.Clear();
         text.Append(Localization.instance.Localize(power.GetTooltipString()).Trim()).Append('\n');
         Line(MenuStyle.Translate("Recharge", "Перезарядка"), StatusEffect.GetTimeString(power.m_cooldown, false, true));
         string note = cooldown > 0
             ? MenuStyle.Translate("Ready in ", "Готова через ") + StatusEffect.GetTimeString(Mathf.Ceil(cooldown), false, true)
-            : Localization.instance.Localize("$hud_ready") + " · " + MenuStyle.Translate("Use: ", "Применить: ")
-              + Localization.instance.Localize("$KEY_GP");
+            : Localization.instance.Localize("$hud_ready");
+        if (cooldown <= 0 && showShortcut)
+            note += " · " + MenuStyle.Translate("Use: ", "Применить: ") + Localization.instance.Localize("$KEY_GP");
         card.RefreshInfo(power.m_icon, Localization.instance.Localize(power.m_name), text.ToString(), note, screen);
     }
 
     // A status effect: what it does to the player right now.
-    internal void Effect(StatusEffect effect, Vector2 screen)
+    internal void Effect(StatusEffect effect, Vector2 screen) =>
+        Effect(effect, effect.m_ttl > 0 ? Mathf.Max(0, effect.GetRemaningTime()) : -1, screen);
+
+    internal void Effect(StatusEffect effect, float remaining, Vector2 screen)
     {
-        string details = Localization.instance.Localize(effect.GetTooltipString()).Trim();
-        string note = effect.m_ttl > 0
-            ? MenuStyle.Translate("Time left: ", "Осталось: ") + StatusEffect.GetTimeString(Mathf.Ceil(effect.GetRemaningTime()), false, true)
+        string details = Localization.instance.Localize(effect.GetTooltipString() ?? "").Trim();
+        string note = remaining >= 0
+            ? MenuStyle.Translate("Time left: ", "Осталось: ") + StatusEffect.GetTimeString(Mathf.Ceil(remaining), false, true)
             : "";
         card.RefreshInfo(effect.m_icon, Localization.instance.Localize(effect.m_name), details, note, screen);
     }
