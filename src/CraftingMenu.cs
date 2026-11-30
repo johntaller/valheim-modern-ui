@@ -80,7 +80,7 @@ internal sealed class CraftingMenu : IDisposable
         var body = ItemUi.Rect(content, "Body");
         ItemUi.Stretch(body, new Vector2(16, 14), new Vector2(-16, -65));
         sheet = new CharacterPage(body, art, font);
-        playersPage = new PlayersPage(body, players, art, font);
+        playersPage = new PlayersPage(body, gui, players, art, font);
         pages = new InlinePage[7];
         pages[(int)Page.Skills] = new InlinePage(gui.m_skillsDialog.transform, body, style, PageTitle(Page.Skills));
         pages[(int)Page.Lore] = new InlinePage(gui.m_textsDialog.transform, body, style, PageTitle(Page.Lore),
@@ -275,6 +275,9 @@ internal sealed class CraftingMenu : IDisposable
             case Page.Achievements: Gui.OnCloseAchievements(); break;
         }
     }
+
+    internal static bool ShowPlayerTip(VitalsTips tips, Vector2 screen) =>
+        current != null && current.tabsGroup.interactable && current.playersPage.ShowTip(tips, screen);
 
     internal void Refresh(Player player)
     {

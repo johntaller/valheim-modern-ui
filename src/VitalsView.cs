@@ -408,6 +408,8 @@ internal sealed class VitalsView
             tips.Clear();
             return;
         }
+        if (CraftingMenu.ShowPlayerTip(tips, screen)) return;
+        tips.UseCanvas();
         var camera = tips.Camera;
         var effect = effects.At(screen, camera);
         if (effect)

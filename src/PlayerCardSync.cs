@@ -16,7 +16,8 @@ internal sealed class PlayerCardSync : IDisposable
     private const string PortraitRpc = "ValheimNewUI_Portrait_v2";
     internal const int PortraitSize = 64;
     private const int PortraitBytes = PortraitSize * PortraitSize * 4;
-    private const int MaxEffects = 8;
+    private const int LegacyEffects = 8;
+    private const int MaxEffects = 48;
 
     private readonly Dictionary<long, Snapshot> remote = new();
     private readonly List<long> expired = new();
@@ -210,16 +211,15 @@ internal sealed class PlayerCardSync : IDisposable
         total = Mathf.FloorToInt(sum + 0.0001f);
     }
 
-    // Status effects a player sees on the HUD: they have an icon.
+    // Use the same visibility rules as the game's HUD, including the dedicated rest slots.
     internal static void ReadEffects(Player player, List<Effect> into)
     {
         into.Clear();
         foreach (var effect in player.GetSEMan().GetStatusEffects())
         {
-            if (!effect || !effect.m_icon) continue;
+            if (!effect || !effect.m_icon || effect.m_hidden) continue;
             float left = effect.m_ttl > 0 ? Mathf.Max(0, effect.GetRemaningTime()) : -1;
-            into.Add(new Effect(effect.NameHash(), effect.m_icon, effect.m_name, left));
-            if (into.Count == MaxEffects) break;
+            into.Add(new Effect(effect, left, live: true));
         }
     }
 
@@ -244,13 +244,27 @@ internal sealed class PlayerCardSync : IDisposable
         packet.Write((int)(ZNet.instance.IsReferencePositionPublic() ? player.GetCurrentBiome() : Heightmap.Biome.None));
         packet.Write(power ? power.NameHash() : 0);
         packet.Write(power ? Mathf.Max(0, cooldown) : 0f);
-        packet.Write(effects.Count);
-        foreach (var effect in effects)
-        {
-            packet.Write(effect.Hash);
-            packet.Write(effect.Remaining);
-        }
+        int count = Mathf.Min(effects.Count, LegacyEffects);
+        packet.Write(count);
+        WriteEffects(0, count);
+        // Older v2 readers stop after the first eight effects.
+        packet.Write(player.GetStamina());
+        packet.Write(player.GetMaxStamina());
+        packet.Write(player.GetEitr());
+        packet.Write(player.GetMaxEitr());
+        int extra = Mathf.Min(effects.Count, MaxEffects) - count;
+        packet.Write(extra);
+        WriteEffects(count, extra);
         route.InvokeRoutedRPC(ZRoutedRpc.Everybody, StatusRpc, packet);
+
+        void WriteEffects(int start, int length)
+        {
+            for (int i = start; i < start + length; i++)
+            {
+                packet.Write(effects[i].Hash);
+                packet.Write(effects[i].Remaining);
+            }
+        }
     }
 
     private void ReceiveStatus(long sender, ZPackage packet)
@@ -273,7 +287,7 @@ internal sealed class PlayerCardSync : IDisposable
             int power = packet.ReadInt();
             float cooldown = packet.ReadSingle();
             int count = packet.ReadInt();
-            if (count < 0 || count > MaxEffects) return;
+            if (count < 0 || count > LegacyEffects || packet.Size() - packet.GetPos() < count * 8) return;
             if (!float.IsFinite(armor) || !float.IsFinite(level) || !float.IsFinite(health) || !float.IsFinite(maximum)
                 || !float.IsFinite(cooldown)) return;
 
@@ -291,20 +305,42 @@ internal sealed class PlayerCardSync : IDisposable
             card.LastSeen = Time.unscaledTime;
             var db = ObjectDB.instance;
             var powerEffect = power != 0 && db ? db.GetStatusEffect(power) : null;
-            card.Power = powerEffect ? new Effect(power, powerEffect.m_icon, powerEffect.m_name, cooldown) : null;
+            card.Power = powerEffect ? new Effect(powerEffect, cooldown) : null;
             card.Effects.Clear();
-            for (int i = 0; i < count; i++)
+            ReadEffects(count);
+            card.Stamina = card.MaxStamina = card.Eitr = card.MaxEitr = 0;
+            if (packet.Size() - packet.GetPos() >= 5 * sizeof(int))
             {
-                int hash = packet.ReadInt();
-                float left = packet.ReadSingle();
-                var effect = db ? db.GetStatusEffect(hash) : null;
-                if (effect && effect.m_icon && float.IsFinite(left))
-                    card.Effects.Add(new Effect(hash, effect.m_icon, effect.m_name, left));
+                card.Stamina = ReadResource();
+                card.MaxStamina = ReadResource();
+                card.Eitr = ReadResource();
+                card.MaxEitr = ReadResource();
+                int extra = packet.ReadInt();
+                if (extra >= 0 && extra <= MaxEffects - count && packet.Size() - packet.GetPos() >= extra * 8)
+                    ReadEffects(extra);
             }
             if (version != 0 && version != card.PortraitVersion && card.LastSeen >= card.NextRequest)
             {
                 card.NextRequest = card.LastSeen + 5;
                 route.InvokeRoutedRPC(sender, PortraitRequestRpc, id);
+            }
+
+            void ReadEffects(int length)
+            {
+                for (int i = 0; i < length; i++)
+                {
+                    int hash = packet.ReadInt();
+                    float left = packet.ReadSingle();
+                    var effect = db ? db.GetStatusEffect(hash) : null;
+                    if (effect && effect.m_icon && !effect.m_hidden && float.IsFinite(left))
+                        card.Effects.Add(new Effect(effect, left));
+                }
+            }
+
+            float ReadResource()
+            {
+                float value = packet.ReadSingle();
+                return float.IsFinite(value) ? Mathf.Max(0, value) : 0;
             }
         }
         catch (EndOfStreamException) { }
@@ -376,15 +412,19 @@ internal sealed class PlayerCardSync : IDisposable
         internal readonly int Hash;
         internal readonly Sprite Icon;
         internal readonly string Name;
+        internal readonly StatusEffect Definition;
+        internal readonly bool Live;
         // Seconds left when the card was read, or -1 for effects without a timer.
         internal readonly float Remaining;
         internal readonly float ReadAt = Time.unscaledTime;
 
-        internal Effect(int hash, Sprite icon, string name, float remaining)
+        internal Effect(StatusEffect definition, float remaining, bool live = false)
         {
-            Hash = hash;
-            Icon = icon;
-            Name = name;
+            Definition = definition;
+            Live = live;
+            Hash = definition.NameHash();
+            Icon = definition.m_icon;
+            Name = definition.m_name;
             Remaining = remaining;
         }
 
@@ -396,6 +436,7 @@ internal sealed class PlayerCardSync : IDisposable
         internal ZDOID Character;
         internal Skills.SkillType Skill;
         internal float Level, Armor, Health, MaxHealth, LastSeen, NextRequest, NextResponse;
+        internal float Stamina, MaxStamina, Eitr, MaxEitr;
         internal int TotalLevel, PortraitVersion;
         internal bool Dead;
         internal Heightmap.Biome Biome;
