@@ -120,15 +120,13 @@ internal sealed class VitalsView
             stamina = staminaRoot.gameObject.AddComponent<StaminaArcs>();
             stamina.raycastTarget = false;
             // The number rides on the end of the bar.
-            staminaCounterShade = HudStyle.Shadow(staminaRoot, art, 0.85f);
-            staminaCounterShade.rectTransform.anchorMin = staminaCounterShade.rectTransform.anchorMax = Vector2.one * 0.5f;
-            staminaCounterShade.rectTransform.pivot = new Vector2(0.2f, 0.5f);
-            staminaCounterShade.rectTransform.sizeDelta = new Vector2(70, 36);
-            staminaValue = Number(staminaRoot, "Value", font, 16, theme.Text);
+            staminaCounter = ItemUi.Rect(staminaRoot, "Counter");
+            HudStyle.Center(staminaCounter, 0, 0, 48, 20);
+            staminaCounter.pivot = new Vector2(0, 0.5f);
+            staminaCounterShade = HudStyle.NumberShadow(staminaCounter, art);
+            staminaValue = Number(staminaCounter, "Value", font, 16, theme.Text);
             staminaValue.alignment = TextAlignmentOptions.MidlineLeft;
-            staminaValue.rectTransform.anchorMin = staminaValue.rectTransform.anchorMax = Vector2.one * 0.5f;
-            staminaValue.rectTransform.pivot = new Vector2(0, 0.5f);
-            staminaValue.rectTransform.sizeDelta = new Vector2(48, 20);
+            ItemUi.Stretch(staminaValue.rectTransform, Vector2.zero, Vector2.zero);
             bars = new AimBars(hud, aim, font, art);
 
             Apply(theme);
@@ -147,6 +145,7 @@ internal sealed class VitalsView
         }
     }
 
+    private readonly RectTransform staminaCounter;
     private readonly Image staminaCounterShade;
     // The bottom of the block: the tips of the gauge and of every diamond rest on this line.
     private const float BlockBottom = Height - FoodStep * 2 - FoodSize;
@@ -206,17 +205,16 @@ internal sealed class VitalsView
         // The number appears once stamina runs low, at the end of the remaining bar.
         bool low = maximum > 0 && amount < maximum * 0.3f;
         bool number = inventoryOpen || low;
-        staminaValue.enabled = staminaCounterShade.enabled = number;
+        if (staminaCounter.gameObject.activeSelf != number) staminaCounter.gameObject.SetActive(number);
         if (!number) return;
-        var end = stamina.FillEnd(7);
-        staminaValue.rectTransform.anchoredPosition = end;
-        staminaCounterShade.rectTransform.anchoredPosition = end;
+        staminaCounter.anchoredPosition = stamina.FillEnd(7);
         staminaValue.color = low ? Color.Lerp(staminaInk, ItemUi.Warning, 0.7f) : staminaInk;
         int value = Mathf.Max(0, Mathf.CeilToInt(amount));
         if (value != lastStamina)
         {
             lastStamina = value;
             staminaValue.SetText("{0}", value);
+            HudStyle.FitNumberShadow(staminaCounterShade, staminaValue);
         }
     }
 

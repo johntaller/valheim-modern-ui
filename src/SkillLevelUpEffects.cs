@@ -10,8 +10,7 @@ internal static class SkillLevelUpEffects
     internal static string Describe(Skills.SkillType skill, int previousLevel, int level)
     {
         var lines = new List<string>(4);
-        // Skill multipliers use the whole level divided by 100. Show changes from the previous
-        // base level, independent of temporary skill modifiers from status effects.
+        // Compare base skill effects to the previous level and to level zero.
         float before = previousLevel / 100f, after = level / 100f;
         var player = Player.m_localPlayer;
         var inventory = InventoryGui.instance;
@@ -20,17 +19,24 @@ internal static class SkillLevelUpEffects
 
         void Effect(string english, string russian) => lines.Add(MenuStyle.Translate(english, russian));
 
-        void Change(string english, string russian, float previous, float current)
+        string Signed(float value, string unit)
         {
-            if (previous <= 0 || Mathf.Approximately(previous, current)) return;
-            float percent = (current - previous) / previous * 100;
-            string sign = percent < 0 ? "−" : "+";
-            string value = Mathf.Abs(percent).ToString("0.##", culture);
-            lines.Add(MenuStyle.Translate(english, russian) + $"  <color=#E1BB74>{sign}{value}%</color>");
+            string sign = value < 0 ? "−" : "+";
+            return sign + Mathf.Abs(value).ToString("0.##", culture) + unit;
+        }
+
+        void Numbers(string label, float gained, float total, string unit) =>
+            lines.Add(label + $"  <nobr><color=#E1BB74>{Signed(gained, unit)} ({Signed(total, unit)})</color></nobr>");
+
+        void Change(string english, string russian, float baseline, float previous, float current)
+        {
+            if (baseline <= 0 || previous <= 0 || Mathf.Approximately(previous, current)) return;
+            Numbers(MenuStyle.Translate(english, russian), (current - previous) / previous * 100,
+                (current - baseline) / baseline * 100, "%");
         }
 
         void Linear(string english, string russian, float atMax, float atZero = 1) =>
-            Change(english, russian, Mathf.Lerp(atZero, atMax, before), Mathf.Lerp(atZero, atMax, after));
+            Change(english, russian, atZero, Mathf.Lerp(atZero, atMax, before), Mathf.Lerp(atZero, atMax, after));
 
         static float AverageDamage(float factor)
         {
@@ -40,15 +46,14 @@ internal static class SkillLevelUpEffects
         }
 
         void Damage(string english = "Average damage", string russian = "Средний урон") =>
-            Change(english, russian, AverageDamage(before), AverageDamage(after));
+            Change(english, russian, AverageDamage(0), AverageDamage(before), AverageDamage(after));
 
         void BonusYield(string russian)
         {
             float maxChance = inventory ? inventory.m_craftBonusChance : 0;
             if (maxChance <= 0) return;
-            string value = ((after - before) * maxChance * 100).ToString("0.##", culture);
-            Effect($"Bonus yield chance  <color=#E1BB74>+{value} pp</color>",
-                $"{russian}  <color=#E1BB74>+{value} п. п.</color>");
+            Numbers(MenuStyle.Translate("Bonus yield chance", russian), (after - before) * maxChance * 100,
+                after * maxChance * 100, MenuStyle.Translate(" pp", " п. п."));
         }
 
         void ToolWear(string prefab, string english, string russian)
@@ -102,7 +107,7 @@ internal static class SkillLevelUpEffects
                 Linear("Dodge stamina cost", "Расход выносливости на кувырок", 0.5f);
                 break;
             case Sneak:
-                Change("Sneaking stamina drain", "Расход выносливости при скрытности",
+                Change("Sneaking stamina drain", "Расход выносливости при скрытности", 1,
                     1 - 0.75f * Mathf.Sqrt(before), 1 - 0.75f * Mathf.Sqrt(after));
                 Effect("Harder to detect while sneaking", "Сложнее обнаружить в скрытности");
                 break;
