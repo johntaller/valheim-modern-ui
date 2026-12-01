@@ -102,7 +102,7 @@ internal sealed class DeathFrame : IDisposable
         }
         catch (Exception ex)
         {
-            Debug.LogWarning($"Valheim New UI could not capture the death frame: {ex.Message}");
+            Debug.LogWarning($"Valheim Modern UI could not capture the death frame: {ex.Message}");
         }
         finally
         {
@@ -127,7 +127,7 @@ internal sealed class DeathFrame : IDisposable
         }
         catch (Exception ex)
         {
-            Debug.LogWarning($"Valheim New UI could not read the death frame: {ex.Message}");
+            Debug.LogWarning($"Valheim Modern UI could not read the death frame: {ex.Message}");
         }
         finally
         {

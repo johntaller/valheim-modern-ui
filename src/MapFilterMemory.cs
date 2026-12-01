@@ -71,7 +71,7 @@ internal static class MapFilterMemory
                 new CodeMatch(OpCodes.Ldelem_U1));
             if (!visibleLookup.IsValid)
             {
-                Debug.LogWarning("Valheim New UI: could not find the map pin visibility check.");
+                Debug.LogWarning("Valheim Modern UI: could not find the map pin visibility check.");
                 return code;
             }
 

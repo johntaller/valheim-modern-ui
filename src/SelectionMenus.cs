@@ -12,6 +12,7 @@ internal sealed class SelectionMenus : IDisposable
     private readonly MenuStyle style;
     private readonly float worldStep;
     private readonly HashSet<RectTransform> worldRows = new();
+    private readonly RectTransform mainMenuBanner;
     private RectTransform characterCard, worldFrame, worldBody;
     private ScrollRect worldScroll;
     private Button worldBack;
@@ -28,6 +29,18 @@ internal sealed class SelectionMenus : IDisposable
         style = new MenuStyle(art);
         worldStep = owner.m_worldListElementStep;
         owner.m_worldListElementStep = 41;
+
+        var logo = owner.m_mainMenu ? owner.m_mainMenu.transform.Find("Logo/Logo DeepNorth1 .0") : null;
+        if (logo is RectTransform logoRect)
+        {
+            var banner = ItemUi.Image(logoRect, "ModernUI_Banner", art["main-menu-banner"]);
+            banner.preserveAspect = true;
+            mainMenuBanner = banner.rectTransform;
+            // The Deep North sprite has transparent space below its lettering.
+            mainMenuBanner.anchorMin = new Vector2(0.51f, 0.39f);
+            mainMenuBanner.anchorMax = new Vector2(0.815f, 0.51f);
+            mainMenuBanner.offsetMin = mainMenuBanner.offsetMax = Vector2.zero;
+        }
     }
 
     internal void Refresh()
@@ -438,6 +451,7 @@ internal sealed class SelectionMenus : IDisposable
     {
         if (Owner) Owner.m_worldListElementStep = worldStep;
         style.Dispose();
+        ItemUi.Destroy(mainMenuBanner);
         ItemUi.Destroy(characterCard);
         ItemUi.Destroy(worldFrame);
     }

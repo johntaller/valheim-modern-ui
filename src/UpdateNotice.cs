@@ -179,8 +179,8 @@ internal sealed class UpdateNotice : IDisposable
         CraftingMenu.Put(rule.rectTransform, 24, 60, 24, 2);
 
         var text = MenuStyle.Label(panel.transform, "Text", font, MenuStyle.Translate(
-                $"Valheim New UI <color=#E8BC77>{release.Version}</color> is out.\nYou have {Installed}.",
-                $"Вышла Valheim New UI <color=#E8BC77>{release.Version}</color>.\nУ вас установлена {Installed}."),
+                $"Valheim Modern UI <color=#E8BC77>{release.Version}</color> is out.\nYou have {Installed}.",
+                $"Вышла Valheim Modern UI <color=#E8BC77>{release.Version}</color>.\nУ вас установлена {Installed}."),
             18, ItemUi.Ink, TextAlignmentOptions.TopLeft);
         text.textWrappingMode = TextWrappingModes.Normal;
         text.richText = true;

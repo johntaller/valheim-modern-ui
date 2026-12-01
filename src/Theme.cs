@@ -82,7 +82,7 @@ internal sealed class ThemeConfig
         ConfigEntry<string> BindTint(string key, string defaultValue, string description) =>
             Bind(key, defaultValue, description + " Use #RRGGBB or #RRGGBBAA.");
 
-        enabled = Bind("Enabled", true, "Enable the Valheim New UI theme.");
+        enabled = Bind("Enabled", true, "Enable the Valheim Modern UI theme.");
         padding = BindNumber("Padding", 2f, 57f, "HUD padding.");
         compassHighlightDistance = BindNumber("CompassHighlightDistance", 500f, float.MaxValue,
             "Maximum distance for highlighting compass markers.");

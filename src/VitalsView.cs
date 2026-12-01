@@ -102,7 +102,7 @@ internal sealed class VitalsView
             rested = new DiamondSlot(root, art, font, hud.m_healthText.font, "Rested", SideX, 0, SideSize, SideCardWidth);
             guardian = new DiamondSlot(root, art, font, hud.m_healthText.font, "GuardianPower", SideX, SideStep, SideSize, SideCardWidth);
             try { alarmSound = new HudSound("low-health"); }
-            catch (System.Exception ex) { Debug.LogWarning("[Valheim New UI] Low health sound: " + ex.Message); }
+            catch (System.Exception ex) { Debug.LogWarning("[Valheim Modern UI] Low health sound: " + ex.Message); }
             guardianTouch = guardian.Icon.gameObject.AddComponent<Button>();
             guardianTouch.transition = Selectable.Transition.None;
             guardianTouch.navigation = new Navigation { mode = Navigation.Mode.None };
