@@ -105,10 +105,10 @@ internal sealed class Compass
             {
                 int type = (int)pin.m_type;
                 if (!pin.m_icon || pin.m_shouldDelete || pin.m_worldSize > 0 || (pin.m_ownerID != 0 && sharedFade <= 0)
-                    || (visibleTypes != null && (type < 0 || type >= visibleTypes.Length || !visibleTypes[type]))) continue;
+                    || (pin != deathPin && visibleTypes != null && (type < 0 || type >= visibleTypes.Length || !visibleTypes[type]))) continue;
                 Vector3 offset = pin.m_pos - player.transform.position;
                 float distance = new Vector2(offset.x, offset.z).magnitude;
-                // Far markers stay on the map; the latest death point always shows.
+                // The latest death pin has no maximum range.
                 if (distance < 1 || distance > markerDistance && pin != deathPin) continue;
                 float angle = Mathf.DeltaAngle(facing, Mathf.Atan2(offset.x, offset.z) * Mathf.Rad2Deg);
                 if (Mathf.Abs(angle) <= HalfAngle) visiblePins.Add((pin, angle, distance));
