@@ -16,6 +16,7 @@
     <Reference Include="$(CoreDir)/0Harmony.dll" Private="false" />
     <Reference Include="$(ManagedDir)/UnityEngine.UnityWebRequestModule.dll" Private="false" />
     <Reference Include="$(ManagedDir)/UnityEngine.ScreenCaptureModule.dll" Private="false" />
+    <Reference Include="$(ManagedDir)/UnityEngine.ParticleSystemModule.dll" Private="false" />
     <Compile Include="src/*.cs" />
     <EmbeddedResource Include="shaders/*.bundle" LogicalName="ValheimNewUI.%(Filename)%(Extension)" />
     <EmbeddedResource Include="artwork/*.png" LogicalName="ValheimNewUI.artwork.%(Filename)%(Extension)" />

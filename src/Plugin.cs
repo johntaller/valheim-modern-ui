@@ -284,6 +284,8 @@ public sealed class Plugin : BaseUnityPlugin
         Config.SettingChanged -= OnSettingChanged;
         NativeMessagePatch.SetEnabled(false);
         harmony?.UnpatchSelf();
+        EquipmentImpactEffects.Dispose();
+        EquipmentQualityEffects.Dispose();
         playerCards?.Dispose();
         artwork?.Dispose();
     }
