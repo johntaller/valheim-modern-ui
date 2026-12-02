@@ -36,16 +36,43 @@ internal sealed class EquipmentQualityEffects
     private static int ArmorShift(Slot slot) => 2 * (slot - Slot.Chest);
     private static int Pack(ItemDrop.ItemData item, Slot slot) => Tier(item?.m_quality ?? 0) << ArmorShift(slot);
 
+    private static bool IsUpgradeHaze(ParticleIntensityScaler scaler) =>
+        scaler.name.StartsWith("UpgraderGlow", StringComparison.Ordinal);
+
     // Both attached and dropped weapons set quality on the native UpgraderGlow scaler.
     [HarmonyPatch(typeof(ParticleIntensityScaler), "EvaluateIntensityColor"), HarmonyPostfix]
     private static void TintUpgradeHaze(ParticleIntensityScaler __instance, float __0,
         int ___lastItemDropLevel, ref Color __result)
     {
-        if (___lastItemDropLevel < 5 || __0 <= 0f
-            || !__instance.name.StartsWith("UpgraderGlow", StringComparison.Ordinal)) return;
+        if (___lastItemDropLevel < 5 || __0 <= 0f || !IsUpgradeHaze(__instance)) return;
         var tint = ItemQualityBadge.Tint(___lastItemDropLevel == 5 ? 5 : 6);
         tint.a = __result.a;
         __result = tint;
+    }
+
+    [HarmonyPatch(typeof(VisEquipment), "AttachItem"), HarmonyPostfix]
+    private static void RestoreHeldUpgradeHaze(VisEquipment __instance, int itemHash, bool backAttach, int quality,
+        GameObject __result)
+    {
+        if (quality < 5 || backAttach || !__result || !__instance.m_isPlayer || __instance.m_isArmorStand) return;
+        var blades = __result.GetComponentInChildren<SkinnedMeshRenderer>();
+        if (!blades || !blades.sharedMesh || FindUpgradeHaze(__result.transform)) return;
+
+        var prefab = ObjectDB.instance.GetItemPrefab(itemHash);
+        if (!prefab) return;
+        var template = FindUpgradeHaze(prefab.transform.Find("attach_back"), true)
+            ?? FindUpgradeHaze(prefab.transform.Find("attach"), true);
+        if (!template) return;
+
+        __result.AddComponent<HeldWeaponHaze>().Initialize(blades, template, quality);
+    }
+
+    private static ParticleIntensityScaler FindUpgradeHaze(Transform root, bool includeInactive = false)
+    {
+        if (!root) return null;
+        foreach (var scaler in root.GetComponentsInChildren<ParticleIntensityScaler>(includeInactive))
+            if (IsUpgradeHaze(scaler)) return scaler;
+        return null;
     }
 
     // The game already replicates weapon, shield and cape quality. Send only the missing armor tiers.
