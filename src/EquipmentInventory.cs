@@ -435,7 +435,6 @@ internal static class EquipmentInventory
             if (gearCell && (pos.x < 0 || pos.x >= SlotCount)) return false;
             bool quickCell = pos.y >= 0 && QuickRow(inventory) == pos.y;
             if (quickCell && (pos.x < 0 || pos.x >= QuickSlotCount)) return false;
-            // Quick slots accept any item through the native drop and swap rules.
             dropping = quickCell;
 
             var dragged = DragItem(__instance);
@@ -456,6 +455,11 @@ internal static class EquipmentInventory
                 SetupDrag(__instance, null, null, 1);
                 return false;
             }
+
+            // A native swap puts the displaced item back into the drag's source cell.
+            if (source == active && dragged.m_gridPos.y == rows + 1
+                && dragged.m_gridPos.x is >= 0 and < QuickSlotCount)
+                dropping = true;
 
             if (source != active || dragged.m_gridPos.y != rows || !source.ContainsItem(dragged)) return true;
             // A stock swap would move the target into the reserved cell.

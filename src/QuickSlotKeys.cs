@@ -78,7 +78,7 @@ internal static class QuickSlotKeys
 
     internal static void Update(Player player)
     {
-        if (!player || player != Player.m_localPlayer || !TakeInput(player) || player.InPlaceMode()) return;
+        if (!player || player != Player.m_localPlayer || !TakeInput(player)) return;
         var inventory = player.GetInventory();
         for (int i = 0; i < Names.Length; i++)
         {
