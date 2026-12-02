@@ -8,7 +8,7 @@ internal sealed class StaminaArcs : MaskableGraphic
 {
     private const float HalfSweep = 51 * Mathf.Deg2Rad;
     private const float BorderMargin = 2.5f * Mathf.Deg2Rad;
-    private const int Segments = 24;
+    private const int Segments = 48;
     private Color32 track, fill;
     private float ratio, exhaustedAt;
     private bool exhausted;
@@ -52,7 +52,7 @@ internal sealed class StaminaArcs : MaskableGraphic
         return rect.center + new Vector2(Mathf.Cos(angle), Mathf.Sin(angle)) * (Radius(rect) + outwards);
     }
 
-    private static float Radius(Rect rect) => Mathf.Min(rect.width, rect.height) * 0.5f - 4;
+    private static float Radius(Rect rect) => Mathf.Min(rect.width, rect.height) * 0.5f;
 
     protected override void OnPopulateMesh(VertexHelper mesh)
     {
@@ -61,47 +61,66 @@ internal sealed class StaminaArcs : MaskableGraphic
         float radius = Radius(rect);
         if (radius <= 4) return;
 
-        Arc(mesh, rect.center, radius, -HalfSweep - BorderMargin, HalfSweep + BorderMargin, 3.3f, track);
+        float feather = canvas ? 1f / Mathf.Max(0.75f, canvas.scaleFactor) : 1f;
+        Arc(mesh, rect.center, radius, -HalfSweep - BorderMargin, HalfSweep + BorderMargin, 4.1f, feather, track);
         float fraction = exhausted ? 1 : ratio;
         if (fraction > 0)
             Arc(mesh, rect.center, radius, -HalfSweep, Mathf.Lerp(-HalfSweep, HalfSweep, fraction),
-                1.95f, exhausted ? ItemUi.Warning : fill);
+                2.45f, feather, exhausted ? ItemUi.Warning : fill);
     }
 
     // A band along the circle with rounded ends, between two angles measured from the right.
-    private static void Arc(VertexHelper mesh, Vector2 center, float radius, float from, float to, float halfWidth, Color32 tint)
+    private static void Arc(VertexHelper mesh, Vector2 center, float radius, float from, float to,
+        float halfWidth, float feather, Color32 tint)
     {
         int steps = Mathf.Clamp(Mathf.CeilToInt(Segments * (to - from) / (2 * HalfSweep)), 1, Segments);
-        int first = mesh.currentVertCount;
+        Color32 transparent = tint;
+        transparent.a = 0;
+        float solid = halfWidth - feather * 0.5f, edge = halfWidth + feather * 0.5f;
         for (int i = 0; i <= steps; i++)
         {
             float angle = Mathf.Lerp(from, to, (float)i / steps);
             var direction = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
-            mesh.AddVert(center + direction * (radius - halfWidth), tint, Vector2.zero);
-            mesh.AddVert(center + direction * (radius + halfWidth), tint, Vector2.zero);
+            Vector2 point = center + direction * radius;
+            int vertex = mesh.currentVertCount;
+            mesh.AddVert(point - direction * edge, transparent, Vector2.zero);
+            mesh.AddVert(point - direction * solid, tint, Vector2.zero);
+            mesh.AddVert(point + direction * solid, tint, Vector2.zero);
+            mesh.AddVert(point + direction * edge, transparent, Vector2.zero);
             if (i == 0) continue;
-            int vertex = first + i * 2;
-            mesh.AddTriangle(vertex - 2, vertex, vertex + 1);
-            mesh.AddTriangle(vertex - 2, vertex + 1, vertex - 1);
+            for (int band = 0; band < 3; band++)
+                Join(mesh, vertex - 4 + band, vertex + band);
         }
-        Cap(mesh, center, radius, from, halfWidth, -1, tint);
-        Cap(mesh, center, radius, to, halfWidth, 1, tint);
+        Cap(mesh, center, radius, from, solid, edge, -1, tint, transparent);
+        Cap(mesh, center, radius, to, solid, edge, 1, tint, transparent);
     }
 
     // A half disc closing one end of the band.
-    private static void Cap(VertexHelper mesh, Vector2 center, float radius, float angle, float halfWidth, float side, Color32 tint)
+    private static void Cap(VertexHelper mesh, Vector2 center, float radius, float angle,
+        float solid, float edge, float side, Color32 tint, Color32 transparent)
     {
         var direction = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
         var along = new Vector2(-direction.y, direction.x) * side;
         var end = center + direction * radius;
         int start = mesh.currentVertCount;
         mesh.AddVert(end, tint, Vector2.zero);
-        const int steps = 6;
+        const int steps = 12;
         for (int i = 0; i <= steps; i++)
         {
             float t = Mathf.PI * i / steps;
-            mesh.AddVert(end + (direction * Mathf.Cos(t) + along * Mathf.Sin(t)) * halfWidth, tint, Vector2.zero);
-            if (i > 0) mesh.AddTriangle(start, start + i, start + i + 1);
+            Vector2 outward = direction * Mathf.Cos(t) + along * Mathf.Sin(t);
+            int vertex = mesh.currentVertCount;
+            mesh.AddVert(end + outward * solid, tint, Vector2.zero);
+            mesh.AddVert(end + outward * edge, transparent, Vector2.zero);
+            if (i == 0) continue;
+            mesh.AddTriangle(start, vertex - 2, vertex);
+            Join(mesh, vertex - 2, vertex);
         }
+    }
+
+    private static void Join(VertexHelper mesh, int previous, int current)
+    {
+        mesh.AddTriangle(previous, current, current + 1);
+        mesh.AddTriangle(previous, current + 1, previous + 1);
     }
 }

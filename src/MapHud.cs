@@ -9,8 +9,6 @@ namespace ValheimNewUI;
 
 internal sealed class MapHud : IDisposable
 {
-    private static readonly System.Reflection.FieldInfo Pins = AccessTools.Field(typeof(Minimap), "m_pins");
-    private static readonly System.Reflection.FieldInfo VisibleTypes = AccessTools.Field(typeof(Minimap), "m_visibleIconTypes");
     private static readonly System.Reflection.FieldInfo SharedFade = AccessTools.Field(typeof(Minimap), "m_sharedMapDataFade");
     private static readonly AccessTools.FieldRef<Minimap, Vector3> MapOffset =
         AccessTools.FieldRefAccess<Minimap, Vector3>("m_mapOffset");
@@ -48,7 +46,7 @@ internal sealed class MapHud : IDisposable
         }
     }
 
-    private readonly RectTransform root, area, pinRoot, mapRoot, caption;
+    private readonly RectTransform root, area, pinRoot, mapRoot, caption, pvp;
     // The ring artwork, in its source pixels: the inner circle frames the map and the small
     // circle below it holds the wind indicator.
     private const float RingWidth = 865, RingHeight = 961, RingInner = 396.7f, RingOuter = 420;
@@ -58,20 +56,27 @@ internal sealed class MapHud : IDisposable
     private const float MapRadius = (RingInner + RingOuter) * 0.5f;
 
     private readonly CircleMap terrain;
+    private readonly Hud hud;
     private readonly Image marker, ship, wind, windFace, ring, ringShadow;
     private readonly TextMeshProUGUI biome, clock;
+    private readonly Image author;
+    private readonly TextMeshProUGUI authorLabel;
     private readonly Image leftOrnament, rightOrnament;
     private readonly List<Image> mapPins = new();
     private readonly Compass compass;
     private readonly RestHud rest;
     private HiddenGraphics nativeMap;
+    private HiddenGraphics nativeAuthor;
     private Minimap owner;
     private Image windSource, shipSource;
     private float lastSize;
     private int lastMinute = -1;
+    private string lastAuthor, lastAuthorPrefix;
+    private float authorWidth;
 
     internal MapHud(Hud hud, RectTransform parent, Artwork art)
     {
+        this.hud = hud;
         var font = hud.m_healthText.font;
         var displayFont = HudStyle.DisplayFont(font);
         root = ItemUi.Rect(parent, "MapHud");
@@ -102,6 +107,38 @@ internal sealed class MapHud : IDisposable
         ship.rectTransform.sizeDelta = new Vector2(21, 21);
         wind = ItemUi.Image(map, "WindDirection", art["wind"]);
         wind.preserveAspect = true;
+
+        pvp = ItemUi.Rect(map, "PvPStatus");
+        pvp.sizeDelta = new Vector2(26, 36);
+        var pvpShade = HudStyle.Shadow(pvp, art, 0.94f);
+        HudStyle.Center(pvpShade.rectTransform, 0, 0, 48, 44);
+        var swords = ItemUi.Image(pvp, "Swords", art["pvp-swords"]);
+        swords.color = ItemUi.Warning;
+        HudStyle.Center(swords.rectTransform, 0, 5, 26, 26);
+        var swordShadow = swords.gameObject.AddComponent<Shadow>();
+        swordShadow.effectColor = new Color(0, 0, 0, 0.8f);
+        swordShadow.effectDistance = new Vector2(0, -1.5f);
+        var pvpLabel = ItemUi.Text(pvp, "Label", font, 12, new Color32(255, 221, 213, 255));
+        pvpLabel.alignment = TextAlignmentOptions.Center;
+        pvpLabel.fontStyle = FontStyles.Bold;
+        pvpLabel.text = "PVP";
+        HudStyle.Center(pvpLabel.rectTransform, 0, -12, 26, 12);
+        author = ItemUi.Image(map, "BuildingAuthor", art["pill"]);
+        author.color = new Color32(123, 151, 145, 210);
+        var authorPlate = ItemUi.Image(author.transform, "Backing", art["pill"]);
+        authorPlate.color = new Color32(15, 23, 22, 250);
+        ItemUi.Stretch(authorPlate.rectTransform, Vector2.one, -Vector2.one);
+        var hammer = ItemUi.Image(author.transform, "Hammer", art["build-hammer"]);
+        hammer.color = new Color32(135, 196, 182, 255);
+        ItemUi.TopLeft(hammer.rectTransform, 9, 6, 16, 16);
+        authorLabel = ItemUi.Text(author.transform, "Name", font, 16, ItemUi.Ink);
+        authorLabel.alignment = TextAlignmentOptions.MidlineLeft;
+        authorLabel.textWrappingMode = TextWrappingModes.NoWrap;
+        authorLabel.overflowMode = TextOverflowModes.Ellipsis;
+        authorLabel.richText = authorLabel.parseCtrlCharacters = false;
+        ItemUi.Stretch(authorLabel.rectTransform, new Vector2(31, 1), new Vector2(-10, -1));
+        pvp.gameObject.SetActive(false);
+        author.gameObject.SetActive(false);
 
         caption = ItemUi.Rect(map, "Location");
         caption.anchorMin = caption.anchorMax = new Vector2(0.5f, 0);
@@ -140,9 +177,19 @@ internal sealed class MapHud : IDisposable
             }
         }
         if (root.gameObject.activeSelf != visible) root.gameObject.SetActive(visible);
+        bool mapVisible = map && map.m_smallRoot && map.m_smallRoot.activeInHierarchy && map.m_mapImageSmall;
+        if (mapVisible && nativeAuthor == null && hud.m_hoveredPieceAuthorWindow)
+        {
+            nativeAuthor = new HiddenGraphics(hud.m_hoveredPieceAuthorWindow);
+            nativeAuthor.SetRaycasts(false);
+        }
+        else if (!mapVisible && nativeAuthor != null)
+        {
+            nativeAuthor.Restore();
+            nativeAuthor = null;
+        }
         if (!visible) return;
 
-        bool mapVisible = map && map.m_smallRoot && map.m_smallRoot.activeInHierarchy && map.m_mapImageSmall;
         if (mapRoot.gameObject.activeSelf != mapVisible) mapRoot.gameObject.SetActive(mapVisible);
 
         float size = Mathf.Clamp(root.rect.width * 0.15f, 170, 250);
@@ -156,12 +203,13 @@ internal sealed class MapHud : IDisposable
             AlignOrnaments(size);
             lastSize = size;
         }
-        var pins = map ? Pins?.GetValue(map) as List<Minimap.PinData> : null;
         if (mapVisible)
         {
+            RefreshIndicators(player, size);
+            var pins = MapFilterMemory.Pins(map);
             RefreshMap(map, pins, size);
             rest.Refresh(player);
-            compass.Refresh(player, pins, FindLastDeathPin(pins), VisibleTypes?.GetValue(map) as bool[],
+            compass.Refresh(player, pins, MapFilterMemory.FindLastDeathPin(pins), MapFilterMemory.Visible(map),
                 SharedFade?.GetValue(map) is float fade ? fade : 0, highlightDistance, markerDistance);
         }
         else
@@ -170,19 +218,42 @@ internal sealed class MapHud : IDisposable
         }
     }
 
-    private static Minimap.PinData FindLastDeathPin(List<Minimap.PinData> pins)
+    private void RefreshIndicators(Player player, float size)
     {
-        var profile = Game.instance ? Game.instance.GetPlayerProfile() : null;
-        if (pins == null || profile == null || !profile.HaveDeathPoint()) return null;
+        bool showPvp = player.IsPVPEnabled();
+        if (pvp.gameObject.activeSelf != showPvp) pvp.gameObject.SetActive(showPvp);
 
-        Vector3 death = profile.GetDeathPoint();
-        for (int i = pins.Count - 1; i >= 0; i--)
+        var piece = player.GetHoveringPiece(); // Valheim only returns a target in build mode.
+        bool showAuthor = piece && piece.GetCreator() != 0;
+        if (author.gameObject.activeSelf != showAuthor) author.gameObject.SetActive(showAuthor);
+        if (!showAuthor) return;
+
+        string name = CreatorName(piece);
+        string prefix = MenuStyle.Translate("Author: ", "Автор: ");
+        if (name != lastAuthor || prefix != lastAuthorPrefix)
         {
-            var pin = pins[i];
-            if (pin.m_type != Minimap.PinType.Death || pin.m_ownerID != 0 || pin.m_shouldDelete) continue;
-            if (Utils.DistanceXZ(pin.m_pos, death) < 1) return pin;
+            lastAuthor = name;
+            lastAuthorPrefix = prefix;
+            authorLabel.text = prefix + name.Replace('\r', ' ').Replace('\n', ' ');
+            authorWidth = Mathf.Ceil(authorLabel.GetPreferredValues(authorLabel.text).x) + 41;
         }
-        return null;
+        float maxWidth = Mathf.Clamp(root.rect.width - size - 48, 64, 230);
+        float width = Mathf.Min(authorWidth, maxWidth);
+        if (author.rectTransform.sizeDelta.x != width) author.rectTransform.sizeDelta = new Vector2(width, 28);
+    }
+
+    private static string CreatorName(Piece piece)
+    {
+        // The saved world history includes authors who are no longer connected.
+        var history = ZNet.World?.m_playerHistory;
+        int index = piece.GetCreatorPlatformUserIdIndex();
+        if (history != null && index >= 0 && index < history.Count)
+        {
+            var creator = history[index];
+            string name = creator.m_serverAssignedDisplayName ?? creator.m_displayName;
+            if (!string.IsNullOrWhiteSpace(name)) return name;
+        }
+        return Localization.instance.Localize("$build_piece_author_unknown");
     }
 
     private void RefreshMap(Minimap map, List<Minimap.PinData> pins, float size)
@@ -268,6 +339,13 @@ internal sealed class MapHud : IDisposable
         float face = (WindRadius + 8) * scale * 2;
         HudStyle.Center(windFace.rectTransform, windAt.x, windAt.y, face, face);
         HudStyle.Center(wind.rectTransform, windAt.x, windAt.y, WindRadius * scale * 1.45f, WindRadius * scale * 1.45f);
+        // Anchor the right edges to the left of the map and reserve separate rows.
+        pvp.anchorMin = pvp.anchorMax = Vector2.up;
+        pvp.pivot = author.rectTransform.pivot = new Vector2(1, 0.5f);
+        author.rectTransform.anchorMin = author.rectTransform.anchorMax = Vector2.up;
+        float row = size * 0.48f;
+        pvp.anchoredPosition = new Vector2(-12, -row + 38);
+        author.rectTransform.anchoredPosition = new Vector2(-12, -row);
         // The location caption sits under the ring's lowest point.
         caption.anchoredPosition = new Vector2(0, -((RingHeight - RingCenter.y) * scale - size * 0.5f) + 2);
     }
@@ -283,6 +361,7 @@ internal sealed class MapHud : IDisposable
     public void Dispose()
     {
         nativeMap?.Restore();
+        nativeAuthor?.Restore();
         ItemUi.Destroy(root);
     }
 }

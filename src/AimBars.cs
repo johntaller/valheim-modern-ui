@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using HarmonyLib;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -8,13 +9,14 @@ namespace ValheimNewUI;
 
 // Eitr and adrenaline as upright carved bars on the right of the crosshair, outside the stamina
 // arc and the ring of a timed action, so they never cover the character. Outside the inventory a
-// bar shows only while it has something to say: eitr below its maximum, adrenaline building up or
-// burning. With the inventory open both stay up, with their values under them.
+// bar shows only while it has something to say: eitr below its maximum or recently spent,
+// adrenaline building up or burning. With the inventory open both stay up with their values.
 internal sealed class AimBars : IDisposable
 {
     // The first bar starts past the stamina number, which rides the end of the stamina arc.
     internal const float Length = 84, Thickness = 15, FirstX = 78, Step = 25;
     private const float ValueTop = -Length * 0.5f - 5, ValueStep = 14;
+    private const float EitrGhostHold = 0.65f, EitrGhostFade = 0.4f;
     private static readonly Color32 EitrFill = new(126, 112, 246, 255);
     private static readonly Color32 EitrBorder = new(48, 38, 118, 255);
     private static readonly Color32 AdrenalineBorder = new(112, 56, 18, 255);
@@ -26,6 +28,9 @@ internal sealed class AimBars : IDisposable
     private readonly HiddenGraphics nativeEitr, nativeAdrenaline;
     private readonly Color adrenalineFill;
     private int lastEitr = -1, lastMaxEitr = -1, lastAdrenaline = -1, lastMaxAdrenaline = -1;
+    private Player eitrSpender;
+    private float eitrBeforeSpend, eitrSpentAt;
+    private static event Action<Player, float> EitrSpent;
 
     internal AimBars(Hud hud, RectTransform parent, TMP_FontAsset font, Artwork art)
     {
@@ -38,6 +43,7 @@ internal sealed class AimBars : IDisposable
         sparks.gameObject.SetActive(false);
         if (hud.m_eitrBarRoot) nativeEitr = Hide(hud.m_eitrBarRoot.gameObject);
         if (hud.m_adrenalineBarRoot) nativeAdrenaline = Hide(hud.m_adrenalineBarRoot.gameObject);
+        EitrSpent += OnEitrSpent;
     }
 
     private static HiddenGraphics Hide(GameObject target)
@@ -51,7 +57,10 @@ internal sealed class AimBars : IDisposable
     {
         float now = Time.unscaledTime;
         float maxEitr = visible ? player.GetMaxEitr() : 0, currentEitr = visible ? player.GetEitr() : 0;
-        bool showEitr = maxEitr > 0 && (inventory || currentEitr < maxEitr - 0.5f);
+        float eitrFill = maxEitr > 0 ? Mathf.Clamp01(currentEitr / maxEitr) : 0;
+        float ghost = maxEitr > 0 && eitrSpender == player ? Mathf.Clamp01(eitrBeforeSpend / maxEitr) : 0;
+        float opacity = ghost > eitrFill ? Mathf.Clamp01(1 - (now - eitrSpentAt - EitrGhostHold) / EitrGhostFade) : 0;
+        bool showEitr = maxEitr > 0 && (inventory || currentEitr < maxEitr - 0.5f || opacity > 0);
 
         float maxAdrenaline = visible ? player.GetMaxAdrenaline() : 0;
         float currentAdrenaline = visible ? player.GetAdrenaline() : 0;
@@ -68,7 +77,7 @@ internal sealed class AimBars : IDisposable
 
         if (eitr.Visible)
         {
-            eitr.Graphic.Set(maxEitr > 0 ? Mathf.Clamp01(currentEitr / maxEitr) : 0, 0, now);
+            eitr.Graphic.Set(eitrFill, 0, now, opacity > 0 ? ghost : 0, opacity);
             eitr.Value(inventory, currentEitr, maxEitr, ref lastEitr, ref lastMaxEitr);
         }
         float level = active ? burning : fill;
@@ -96,6 +105,26 @@ internal sealed class AimBars : IDisposable
         }
     }
 
+    private void OnEitrSpent(Player player, float before)
+    {
+        eitrSpender = player;
+        eitrBeforeSpend = before;
+        eitrSpentAt = Time.unscaledTime;
+    }
+
+    // Observe the actual deduction, including the game's eitr rate and clamping at zero.
+    [HarmonyPatch(typeof(Player), "RPC_UseEitr")]
+    private static class SpendEitrPatch
+    {
+        private static void Prefix(Player __instance, out float __state) =>
+            __state = __instance == Player.m_localPlayer ? __instance.GetEitr() : 0;
+
+        private static void Postfix(Player __instance, float __state)
+        {
+            if (__state > 0 && __state > __instance.GetEitr()) EitrSpent?.Invoke(__instance, __state);
+        }
+    }
+
     // The share of the adrenaline effect still left to burn, or 0 when none is running.
     private static float Burning(Player player)
     {
@@ -112,6 +141,7 @@ internal sealed class AimBars : IDisposable
 
     public void Dispose()
     {
+        EitrSpent -= OnEitrSpent;
         nativeEitr?.Restore();
         nativeAdrenaline?.Restore();
         ItemUi.Destroy(eitr.Root);
@@ -153,11 +183,7 @@ internal sealed class AimBars : IDisposable
             Label.sizeDelta = new Vector2(80, 16);
             labelGroup = Label.gameObject.AddComponent<CanvasGroup>();
             labelGroup.blocksRaycasts = labelGroup.interactable = false;
-            valueShade = HudStyle.Shadow(Label, art, 0.8f);
-            valueShade.rectTransform.anchorMin = valueShade.rectTransform.anchorMax = new Vector2(0, 0.5f);
-            valueShade.rectTransform.pivot = new Vector2(0, 0.5f);
-            valueShade.rectTransform.anchoredPosition = new Vector2(-14, 0);
-            valueShade.rectTransform.sizeDelta = new Vector2(92, 30);
+            valueShade = HudStyle.NumberShadow(Label, art);
             value = ItemUi.Text(Label, "Value", font, 13, Color.Lerp(fill, Color.white, 0.45f));
             value.alignment = TextAlignmentOptions.MidlineLeft;
             value.textWrappingMode = TextWrappingModes.NoWrap;
@@ -200,6 +226,7 @@ internal sealed class AimBars : IDisposable
             cachedCurrent = amount;
             cachedMax = capacity;
             value.SetText("{0} / {1}", amount, capacity);
+            HudStyle.FitNumberShadow(valueShade, value);
         }
     }
 }
@@ -215,7 +242,7 @@ internal sealed class RuneBar : MaskableGraphic
     private static readonly Color32 BronzeLight = new(196, 128, 70, 255);
     private readonly List<Vector2> shape = new(), scratch = new(), inner = new(), outer = new();
     private Color fill = Color.white, border = Color.gray;
-    private float value = -1, glow, time;
+    private float value = -1, glow, time, ghost, ghostOpacity;
     private int bubbles;
 
     internal void Palette(Color fill, Color border, int bubbles)
@@ -233,13 +260,16 @@ internal sealed class RuneBar : MaskableGraphic
         SetVerticesDirty();
     }
 
-    internal void Set(float value, float glow, float time)
+    internal void Set(float value, float glow, float time, float ghost = 0, float ghostOpacity = 0)
     {
         bool moving = bubbles > 0 && value > 0;
-        if (!moving && Mathf.Abs(this.value - value) < 0.001f && Mathf.Abs(this.glow - glow) < 0.01f) return;
+        if (!moving && Mathf.Abs(this.value - value) < 0.001f && Mathf.Abs(this.glow - glow) < 0.01f
+            && this.ghost == ghost && this.ghostOpacity == ghostOpacity) return;
         this.value = value;
         this.glow = glow;
         this.time = time;
+        this.ghost = ghost;
+        this.ghostOpacity = ghostOpacity;
         SetVerticesDirty();
     }
 
@@ -272,12 +302,22 @@ internal sealed class RuneBar : MaskableGraphic
         Fan(mesh, shape, p => Color.Lerp(TrackBottom, TrackTop, (p.y - cy + half) / (2 * half)));
 
         float amount = Mathf.Clamp01(value);
+        float end = Mathf.Lerp(x0 - half, x1 + half, amount);
+        if (ghostOpacity > 0 && ghost > amount)
+        {
+            float ghostEnd = Mathf.Lerp(x0 - half, x1 + half, ghost);
+            Body(shape, x0, x1, cy, half);
+            Clip(shape, new Vector2(1, 0), ghostEnd);
+            Clip(shape, new Vector2(-1, 0), -end);
+            var ghostTint = Color.Lerp(fill, Color.white, 0.45f);
+            ghostTint.a = 0.56f * ghostOpacity;
+            Fan(mesh, shape, _ => ghostTint);
+        }
         if (amount <= 0)
         {
             Notches(mesh, x0, x1, cy, half);
             return;
         }
-        float end = Mathf.Lerp(x0 - half, x1 + half, amount);
         var top = Color.Lerp(fill, Color.white, 0.35f);
         var bottom = Color.Lerp(fill, Color.black, 0.35f);
         Body(shape, x0, x1, cy, half);

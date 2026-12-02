@@ -155,13 +155,13 @@ internal sealed class PlayerCardSync : IDisposable
             else File.Move(temporary, path);
             temporary = null;
         }
-        catch (Exception ex) { Debug.LogWarning("[Valheim New UI] Portrait not saved: " + ex.Message); }
+        catch (Exception ex) { Debug.LogWarning("[Valheim Modern UI] Portrait not saved: " + ex.Message); }
         finally
         {
             if (temporary != null)
             {
                 try { File.Delete(temporary); }
-                catch (Exception ex) { Debug.LogWarning("[Valheim New UI] Portrait temporary file not removed: " + ex.Message); }
+                catch (Exception ex) { Debug.LogWarning("[Valheim Modern UI] Portrait temporary file not removed: " + ex.Message); }
             }
         }
     }
@@ -186,7 +186,7 @@ internal sealed class PlayerCardSync : IDisposable
             }
             SetPortrait(bytes);
         }
-        catch (Exception ex) { Debug.LogWarning("[Valheim New UI] Portrait not loaded: " + ex.Message); }
+        catch (Exception ex) { Debug.LogWarning("[Valheim Modern UI] Portrait not loaded: " + ex.Message); }
         finally { UnityEngine.Object.Destroy(texture); }
     }
 

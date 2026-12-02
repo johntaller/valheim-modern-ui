@@ -50,6 +50,22 @@ internal static class HudStyle
         return shadow;
     }
 
+    internal static Image NumberShadow(Transform parent, Artwork art)
+    {
+        var shadow = Shadow(parent, art, 0.9f);
+        var rect = shadow.rectTransform;
+        rect.anchorMin = rect.anchorMax = new Vector2(0, 0.5f);
+        rect.pivot = new Vector2(0.5f, 0.5f);
+        return shadow;
+    }
+
+    internal static void FitNumberShadow(Image shadow, TMP_Text number)
+    {
+        float width = number.GetPreferredValues().x;
+        shadow.rectTransform.anchoredPosition = new Vector2(width * 0.5f, 0);
+        shadow.rectTransform.sizeDelta = new Vector2(width + 32, number.fontSize + 12);
+    }
+
     internal static Scrollbar Scrollbar(Transform parent, Artwork art, string name)
     {
         var rail = ItemUi.Image(parent, name, art["slot"]);

@@ -20,6 +20,7 @@ internal sealed class StoragePanel : IDisposable
     private readonly TextMeshProUGUI weight;
     private readonly Image weightIcon;
     private readonly List<(Image Image, bool Enabled, bool Raycasts)> backdrops = new();
+    private HiddenGraphics closedStorage;
     private bool styled, gathered;
 
     internal StoragePanel(InventoryGui gui, Artwork art, TMP_FontAsset font)
@@ -65,6 +66,8 @@ internal sealed class StoragePanel : IDisposable
     internal void Fit(RectTransform first, RectTransform last, float scale, RectTransform backpack)
     {
         if (!first || !last) return;
+        closedStorage?.Restore();
+        closedStorage = null;
         GatherBackdrops();
         foreach (var entry in backdrops)
         {
@@ -124,6 +127,17 @@ internal sealed class StoragePanel : IDisposable
 
     internal void Close()
     {
+        // Hide() clears the current container before its animated root leaves the screen.
+        if (styled && root && root.gameObject.activeInHierarchy)
+        {
+            closedStorage = new HiddenGraphics(root.gameObject);
+            closedStorage.SetRaycasts(false);
+        }
+        RestoreLayout();
+    }
+
+    private void RestoreLayout()
+    {
         if (!styled) return;
         styled = false;
         if (!root) return;
@@ -143,7 +157,8 @@ internal sealed class StoragePanel : IDisposable
 
     public void Dispose()
     {
-        Close();
+        RestoreLayout();
+        closedStorage?.Restore();
         nativeWeight?.Restore();
         ItemUi.Destroy(plate);
     }

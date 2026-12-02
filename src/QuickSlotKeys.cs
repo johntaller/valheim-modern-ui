@@ -72,7 +72,7 @@ internal static class QuickSlotKeys
             if (!quick && !IsQuickSlot(pair.Key)) continue;
             if (!string.Equals(PathOf(other), path, StringComparison.OrdinalIgnoreCase)) continue;
             other.Rebind("");
-            Debug.Log($"[Valheim New UI] Cleared {pair.Key}: its key now belongs to {winner}.");
+            Debug.Log($"[Valheim Modern UI] Cleared {pair.Key}: its key now belongs to {winner}.");
         }
     }
 

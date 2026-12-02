@@ -14,13 +14,13 @@ internal sealed class SettingsMenu : IDisposable
         AccessTools.FieldRefAccess<Settings, Button>("m_backButton");
     private static readonly AccessTools.FieldRef<Settings, Button> NativeApply =
         AccessTools.FieldRefAccess<Settings, Button>("m_okButton");
-    private static readonly AccessTools.FieldRef<Settings, TabHandler> NativeTabs =
+    internal static readonly AccessTools.FieldRef<Settings, TabHandler> NativeTabs =
         AccessTools.FieldRefAccess<Settings, TabHandler>("m_tabHandler");
 
     private readonly MenuStyle style;
     private readonly Artwork art;
     private readonly TabHandler handler;
-    private readonly RectTransform frame, headingBar;
+    private readonly RectTransform frame, headingBar, modernPage;
     private readonly SettingsPageView[] pages;
     private readonly string[] names;
     private readonly Image[] markers;
@@ -84,7 +84,14 @@ internal sealed class SettingsMenu : IDisposable
         for (int i = 0; i < pages.Length; i++)
         {
             var tab = handler.m_tabs[i];
-            if (tab.m_page) pages[i] = new SettingsPageView(tab.m_page, body, style, art, sans);
+            if (tab.m_page && tab.m_page.GetComponent<ModernSettingsPage>())
+            {
+                modernPage = tab.m_page;
+                style.Remember(new MenuRect(modernPage).Restore);
+                Move(modernPage, body);
+                ItemUi.Stretch(modernPage, Vector2.zero, Vector2.zero);
+            }
+            else if (tab.m_page) pages[i] = new SettingsPageView(tab.m_page, body, style, art, sans);
             if (!tab.m_button) continue;
             var button = tab.m_button;
             var rect = (RectTransform)button.transform;
@@ -127,7 +134,7 @@ internal sealed class SettingsMenu : IDisposable
         Refresh();
     }
 
-    private static TMP_FontAsset FindSans(Transform root)
+    internal static TMP_FontAsset FindSans(Transform root)
     {
         foreach (var text in root.GetComponentsInChildren<TMP_Text>(true))
             if (text.font && text.font.name.IndexOf("Sans", StringComparison.OrdinalIgnoreCase) >= 0) return text.font;
@@ -224,7 +231,7 @@ internal sealed class SettingsMenu : IDisposable
         if (Time.unscaledTime < nextScan) return;
         nextScan = Time.unscaledTime + 0.2f;
         // Tabs can create additional rows and popups as input devices and settings change.
-        style.Scan(frame);
+        style.Scan(frame, modernPage);
     }
 
     // Opening a subpage such as the radial menu options shows its page without changing the handler's tab.

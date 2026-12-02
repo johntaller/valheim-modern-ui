@@ -4,7 +4,7 @@
     <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <LangVersion>10</LangVersion>
-    <Version>0.2.2-alpha</Version>
+    <Version>0.2.3-alpha</Version>
     <ManagedDir Condition="'$(ManagedDir)' == ''">$(GameDir)/valheim.app/Contents/Resources/Data/Managed</ManagedDir>
     <CoreDir>$(GameDir)/BepInEx/core</CoreDir>
   </PropertyGroup>
@@ -15,8 +15,9 @@
   <ItemGroup>
     <Reference Include="$(CoreDir)/0Harmony.dll" Private="false" />
     <Reference Include="$(ManagedDir)/UnityEngine.UnityWebRequestModule.dll" Private="false" />
+    <Reference Include="$(ManagedDir)/UnityEngine.ScreenCaptureModule.dll" Private="false" />
+    <Reference Include="$(ManagedDir)/UnityEngine.ParticleSystemModule.dll" Private="false" />
     <Compile Include="src/*.cs" />
-    <EmbeddedResource Include="theme.json" LogicalName="ValheimNewUI.theme.json" />
     <EmbeddedResource Include="shaders/*.bundle" LogicalName="ValheimNewUI.%(Filename)%(Extension)" />
     <EmbeddedResource Include="artwork/*.png" LogicalName="ValheimNewUI.artwork.%(Filename)%(Extension)" />
     <EmbeddedResource Include="sounds/*.wav" LogicalName="ValheimNewUI.sounds.%(Filename)%(Extension)" />

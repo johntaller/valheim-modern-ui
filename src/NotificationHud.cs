@@ -14,7 +14,7 @@ internal sealed class NotificationHud : IDisposable
     private static readonly System.Reflection.FieldInfo Unlocks = AccessTools.Field(typeof(MessageHud), "m_unlockMessages");
     private static readonly System.Reflection.FieldInfo Biome = AccessTools.Field(typeof(MessageHud), "m_biomeMsgInstance");
     private readonly RectTransform root;
-    private readonly Toast skill;
+    private readonly SkillLevelUpCard skill;
     private readonly ScreenAnnouncement announcement;
     private readonly Toast[] messages, pickups, items, buildings;
     private readonly List<Notice> active = new(), gained = new(), itemDiscoveries = new(), buildingDiscoveries = new();
@@ -29,7 +29,7 @@ internal sealed class NotificationHud : IDisposable
         root = ItemUi.Rect(parent, "Notifications");
         ItemUi.Stretch(root, Vector2.zero, Vector2.zero);
         announcement = new ScreenAnnouncement(root, art, font);
-        skill = new Toast(root, art, font, Kind.Skill);
+        skill = new SkillLevelUpCard(root, art, font);
         messages = CreateToasts(Kind.General, MaxMessages, art, font);
         pickups = CreateToasts(Kind.Pickup, 3, art, font);
         items = CreateToasts(Kind.Item, MaxMessages, art, font);
@@ -78,7 +78,7 @@ internal sealed class NotificationHud : IDisposable
         float width = root.rect.width;
         float column = Mathf.Clamp((width - 40) / 2, 110, 254);
         const float bottom = 211;
-        skill.Show(!covered && !hidden ? skillNotice : null, now, 0, -173, 470);
+        skill.Show(!covered && !hidden ? skillNotice : null, now, width);
         // Messages rise from the bottom; pickups hang below the action name under the
         // crosshair and stop above the highest message, so the two never cover each other.
         float messagesTop = Stack(messages, active, now, 0, bottom, 470, covered, hidden);
@@ -203,16 +203,19 @@ internal sealed class NotificationHud : IDisposable
     internal sealed class Notice
     {
         internal readonly string Title, Subtitle;
+        internal readonly int SkillLevel;
         internal readonly Sprite Icon;
         internal readonly Kind Type;
         internal readonly bool Force;
         internal readonly float Created, Expires;
         internal int Amount;
 
-        internal Notice(string title, string subtitle, Sprite icon, int amount, Kind kind, bool force, float duration)
+        internal Notice(string title, string subtitle, Sprite icon, int amount, Kind kind, bool force, float duration,
+            int skillLevel = 0)
         {
             Title = title;
             Subtitle = subtitle;
+            SkillLevel = skillLevel;
             Icon = icon;
             Amount = amount;
             Type = kind;
@@ -227,40 +230,23 @@ internal sealed class NotificationHud : IDisposable
         private readonly RectTransform rect;
         private readonly CanvasGroup group;
         private readonly TextMeshProUGUI title, subtitle, plus;
-        private readonly Image icon, line;
-        private readonly bool skill, pickup;
-        private readonly HudSparks sparks;
+        private readonly Image icon;
+        private readonly bool pickup;
         private Notice current;
         private float width, height;
 
         internal Toast(RectTransform parent, Artwork art, TMP_FontAsset font, Kind kind)
         {
-            skill = kind == Kind.Skill;
             pickup = kind == Kind.Pickup;
             var card = pickup ? HudStyle.Shadow(parent, art, 0.92f) : ItemUi.Image(parent, kind.ToString(), art["item-card"]);
             rect = card.rectTransform;
             bool discovery = kind is Kind.Item or Kind.Building;
-            rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(discovery ? 1 : 0.5f, skill ? 1 : pickup ? 0.5f : 0);
+            rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(discovery ? 1 : 0.5f, pickup ? 0.5f : 0);
             group = card.gameObject.AddComponent<CanvasGroup>();
             group.blocksRaycasts = false;
-            if (skill)
-            {
-                card.enabled = false;
-                var shadow = HudStyle.Shadow(rect, art, 0.95f);
-                HudStyle.Center(shadow.rectTransform, 0, -25, 390, 140);
-                var halo = ItemUi.Rect(rect, "SkillHalo");
-                // A soft golden rim, with animated motes behind the text.
-                var glow = halo.gameObject.AddComponent<GlowGraphic>();
-                glow.raycastTarget = false;
-                HudStyle.Center(halo, 0, -25, 340, 106);
-                sparks = HudSparks.Create(rect, "GoldMotes", 340, 120, 27);
-                sparks.rectTransform.anchoredPosition = new Vector2(0, -25);
-            }
-            line = ItemUi.Image(rect, "Accent");
-            line.color = ItemUi.Accent;
             icon = ItemUi.Image(rect, "Icon");
             icon.preserveAspect = true;
-            title = ItemUi.Text(rect, "Title", font, skill ? 21 : pickup ? 14 : 16, ItemUi.Ink);
+            title = ItemUi.Text(rect, "Title", font, pickup ? 14 : 16, ItemUi.Ink);
             title.fontStyle = FontStyles.Bold;
             title.overflowMode = TextOverflowModes.Ellipsis;
             subtitle = ItemUi.Text(rect, "Subtitle", font, 14, ItemUi.Muted);
@@ -290,20 +276,18 @@ internal sealed class NotificationHud : IDisposable
                 bool hasSubtitle = notice.Subtitle.Length > 0;
                 icon.enabled = hasIcon;
                 icon.sprite = notice.Icon;
-                line.enabled = skill;
                 subtitle.enabled = hasSubtitle;
-                int left = pickup ? (hasIcon ? 56 : 31) : hasIcon ? (skill ? 55 : 45) : 14;
+                int left = pickup ? (hasIcon ? 56 : 31) : hasIcon ? 45 : 14;
                 float textWidth = width - left - 14;
-                float main = Mathf.Min(skill ? 50 : 42, Mathf.Ceil(title.GetPreferredValues(title.text, textWidth, Mathf.Infinity).y));
+                float main = Mathf.Min(42, Mathf.Ceil(title.GetPreferredValues(title.text, textWidth, Mathf.Infinity).y));
                 float secondary = hasSubtitle ? Mathf.Min(36, Mathf.Ceil(subtitle.GetPreferredValues(notice.Subtitle, textWidth, Mathf.Infinity).y)) : 0;
                 float measured = Mathf.Max(title.GetPreferredValues(title.text).x, subtitle.GetPreferredValues(notice.Subtitle).x);
-                float cardWidth = Mathf.Clamp(Mathf.Ceil(measured + left + 14), Mathf.Min(skill ? 215 : 142, width), width);
-                height = Mathf.Max(skill ? 56 : pickup ? 27 : 35, main + secondary + (hasSubtitle ? 16 : 8));
+                float cardWidth = Mathf.Clamp(Mathf.Ceil(measured + left + 14), Mathf.Min(142, width), width);
+                height = Mathf.Max(pickup ? 27 : 35, main + secondary + (hasSubtitle ? 16 : 8));
                 float margin = pickup ? 16 : 0;
                 rect.sizeDelta = new Vector2(cardWidth + margin * 2, height + margin * 2);
-                int iconSize = skill ? 34 : pickup ? 22 : 25;
+                int iconSize = pickup ? 22 : 25;
                 ItemUi.TopLeft(icon.rectTransform, margin + (pickup ? 28 : 10), margin + (height - iconSize) / 2, iconSize, iconSize);
-                ItemUi.TopLeft(line.rectTransform, 12, 0, cardWidth - 24, 2);
                 float top = margin + (height - main - secondary) / 2;
                 title.alignment = hasIcon || pickup ? TextAlignmentOptions.MidlineLeft : TextAlignmentOptions.Center;
                 subtitle.alignment = title.alignment;
@@ -318,8 +302,6 @@ internal sealed class NotificationHud : IDisposable
                 }
             }
             group.alpha = Mathf.Clamp01((notice.Expires - now) / 0.55f);
-            if (skill)
-                sparks.Animate(now - notice.Created, new Color32(255, 200, 99, 255), 142, 16);
             if (pickup)
             {
                 float t = Mathf.Clamp01((now - notice.Created) / 0.38f);
@@ -344,6 +326,7 @@ internal static class NativeMessagePatch
     {
         Enabled = enabled;
         if (enabled) return;
+        DeathRespawn.Reset();
         Queue.Clear();
         owner = null;
     }
@@ -355,14 +338,19 @@ internal static class NativeMessagePatch
         if (!Enabled || string.IsNullOrEmpty(text) || Hud.IsUserHidden() && !showDespiteHiddenHUD) return;
         if (type != MessageHud.MessageType.TopLeft && type != MessageHud.MessageType.Center || RestHud.IsStatusMessage(text)) return;
         if (text == "$msg_youdied" || text == "$msg_softdeath") return;
-        bool skill = text.StartsWith("$msg_skillup ", StringComparison.Ordinal);
+        const string skillPrefix = "$msg_skillup ";
+        if (text.StartsWith(skillPrefix, StringComparison.Ordinal))
+        {
+            Enqueue(__instance, SkillLevelUpCard.CreateNotice(text, text.Substring(skillPrefix.Length), icon, showDespiteHiddenHUD));
+            return;
+        }
         bool pickup = text.StartsWith("$msg_added ", StringComparison.Ordinal);
         bool dropped = text.StartsWith("$msg_dropped ", StringComparison.Ordinal);
-        var kind = skill ? NotificationHud.Kind.Skill : pickup ? NotificationHud.Kind.Pickup
+        var kind = pickup ? NotificationHud.Kind.Pickup
             : dropped ? NotificationHud.Kind.Drop : NotificationHud.Kind.General;
         if (pickup || dropped) text = text.Substring((pickup ? "$msg_added " : "$msg_dropped ").Length);
         Enqueue(__instance, new NotificationHud.Notice(Localization.instance.Localize(text), "", icon, amount, kind,
-            showDespiteHiddenHUD, skill ? 5 : pickup || dropped ? 2.6f : 4.5f));
+            showDespiteHiddenHUD, pickup || dropped ? 2.6f : 4.5f));
     }
 
     internal static void Enqueue(MessageHud instance, NotificationHud.Notice notice)

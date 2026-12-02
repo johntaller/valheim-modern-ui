@@ -59,7 +59,7 @@ internal sealed class PlayersPage
         railRect.offsetMax = Vector2.zero;
         scroll.verticalScrollbar = rail;
         scroll.verticalScrollbarVisibility = ScrollRect.ScrollbarVisibility.AutoHide;
-        empty = MenuStyle.Label(list, "Empty", font, MenuStyle.Translate("No other players online. This list shows players with Valheim New UI only.", "Других игроков онлайн нет. Здесь отображаются только игроки с Valheim New UI."),
+        empty = MenuStyle.Label(list, "Empty", font, MenuStyle.Translate("No other players online. This list shows players with Valheim Modern UI only.", "Других игроков онлайн нет. Здесь отображаются только игроки с Valheim Modern UI."),
             16, ItemUi.Muted, TextAlignmentOptions.Center);
         empty.textWrappingMode = TextWrappingModes.Normal;
         CraftingMenu.Put(empty.rectTransform, 4, 0, 4, 60);
